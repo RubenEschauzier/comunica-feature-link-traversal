@@ -1,7 +1,13 @@
 import { ActorDerivedResourceExecute, IActionDerivedResourceExecute, IActorDerivedResourceExecuteOutput, IActorDerivedResourceExecuteArgs } from '@comunica/bus-derived-resource-execute';
 import { ICompositeExecutionBlock } from '@comunica/bus-derived-resource-partition';
 import { skolemizeTerm } from '@comunica/actor-optimize-query-operation-query-source-skolemize';
-import { KeysInitQuery, KeysQueryOperation, KeysQuerySourceIdentify, KeysRdfJoin } from '@comunica/context-entries';
+import {
+  KeysInitQuery,
+  KeysMergeBindingsContext,
+  KeysQueryOperation,
+  KeysQuerySourceIdentify,
+  KeysRdfJoin,
+} from '@comunica/context-entries';
 import { KeysQuerySourceIdentifyLinkTraversal } from '@comunica/context-entries-link-traversal';
 import { TestResult, IActorTest, failTest, passTestVoid } from '@comunica/core';
 import type {
@@ -13,6 +19,7 @@ import type {
   MetadataBindings,
 } from '@comunica/types';
 import { BindingsFactory } from '@comunica/utils-bindings-factory';
+import type { Bindings as ContextBindings } from '@comunica/utils-bindings-factory';
 import { ArrayIterator } from 'asynciterator';
 import type { AsyncIterator } from 'asynciterator';
 import { doesShapeAcceptOperation } from '@comunica/utils-query-operation';
@@ -499,7 +506,15 @@ export class ActorDerivedResourceExecuteCompositeSource extends ActorDerivedReso
 
   /**
    * Ensure blank nodes of composite sources and non-composite sources aggregated by the composite
-   * are skolemized the same way.
+   * are skolemized the same way, and record the pod the answers came from as the source of those holding a
+   * blank node.
+   *
+   * The join decides whether the base operators already produced a composite tuple by the claim of the
+   * pod holding its anchors (see CompositeClaim#registrationOf). A blank node anchor has no value to tell
+   * that pod by, as the documents of a base tuple tell it for that tuple, so the tuple names its pod as
+   * its source the same way. A tuple without blank nodes is placed by the values of its anchors and is left
+   * as it is: naming its source costs a new binding for every tuple, and a merge of the sources in every
+   * join it takes part in (about 4% of the query time on SolidBench when done for every tuple).
    */
   protected scopeBlankNodes(
     answers: BindingsStream,
@@ -507,17 +522,26 @@ export class ActorDerivedResourceExecuteCompositeSource extends ActorDerivedReso
     store: IAggregatedStore,
     skolemId: string | undefined,
   ): BindingsStream {
-    if (!store.scopeStoredBlankNode) {
-      return answers;
-    }
-    const scopeTerm = (term: RDF.Term): RDF.Term => {
-      if (term.termType !== 'BlankNode') {
-        return term;
-      }
-      const scoped = store.scopeStoredBlankNode!(term.value, source);
-      return skolemId === undefined ? scoped : skolemizeTerm(this.dataFactory, scoped, skolemId);
-    };
-    return answers.map(bindings => bindings.map(term => scopeTerm(term)));
+    const scopeStoredBlankNode = store.scopeStoredBlankNode?.bind(store);
+    const sources = [ source ];
+    return answers.map((bindings) => {
+      let hasBlankNode = false;
+      const scoped = bindings.map((term) => {
+        if (term.termType !== 'BlankNode') {
+          return term;
+        }
+        hasBlankNode = true;
+        if (scopeStoredBlankNode === undefined) {
+          return term;
+        }
+        const scopedTerm = scopeStoredBlankNode(term.value, source);
+        return skolemId === undefined ? scopedTerm : skolemizeTerm(this.dataFactory, scopedTerm, skolemId);
+      });
+      // Checked by its method rather than its class, which a build can hold more than one copy of
+      return hasBlankNode && 'setContextEntry' in scoped ?
+          (<ContextBindings> scoped).setContextEntry(KeysMergeBindingsContext.sourcesBinding, sources) :
+        scoped;
+    });
   }
 
   /**

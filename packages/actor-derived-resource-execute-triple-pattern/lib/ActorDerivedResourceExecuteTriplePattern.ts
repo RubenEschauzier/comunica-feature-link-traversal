@@ -39,6 +39,7 @@ export class ActorDerivedResourceExecuteTriplePattern extends ActorDerivedResour
   public readonly mediatorExtractLinks: MediatorExtractLinks;
   public readonly mediatorMetadataExtract: MediatorRdfMetadataExtract;
   protected derivedResourceCoefficients: IDerivedResourceCoefficients;
+  public readonly deferCompositeCoveredPatterns: boolean;
 
   public constructor(args: IActorDerivedResourceExecuteTriplePatternArgs) {
     super(args);
@@ -46,6 +47,7 @@ export class ActorDerivedResourceExecuteTriplePattern extends ActorDerivedResour
     this.mediatorExtractLinks = args.mediatorExtractLinks;
     this.mediatorMetadataExtract = args.mediatorMetadataExtract;
     this.derivedResourceCoefficients = args.derivedResourceCoefficients;
+    this.deferCompositeCoveredPatterns = args.deferCompositeCoveredPatterns ?? false;
   }
 
   public async test(action: IActionDerivedResourceExecute): Promise<TestResult<IActorTest>> {
@@ -227,14 +229,15 @@ export class ActorDerivedResourceExecuteTriplePattern extends ActorDerivedResour
     };
 
     // A request that answers a query pattern no composite answers is what the query waits on, so it
-    // goes now. The rest, completing patterns a composite already answers or only there to find
-    // links, waits until the composites are answered: the server evaluates everything sent to it at
-    // once, and next to these pod-wide requests a composite is answered many times slower
+    // always goes now. With deferCompositeCoveredPatterns, the rest, completing patterns a composite
+    // already answers or only there to find links, waits until the composites are answered (see the
+    // parameter); otherwise everything goes now
     const answeredByComposite = new Set(this.compositeBlocks(action)
       .flatMap(block => block.operations.flatMap(operation => this.extractPatternsQuery(operation)))
       .map(pattern => this.termsKey(pattern)));
     const openQueryPatterns = queryPatterns.filter(pattern => !answeredByComposite.has(this.termsKey(pattern)));
     const neededNow = ([ pattern ]: readonly [Algebra.Pattern, IDerivedResource]): boolean =>
+      !this.deferCompositeCoveredPatterns ||
       openQueryPatterns.some(queryPattern => matchPatternMappings(queryPattern, pattern, { skipVarMapping: true }));
 
     const deferred = bestResources.filter(entry => !neededNow(entry));
@@ -548,4 +551,14 @@ export interface IActorDerivedResourceExecuteTriplePatternArgs extends IActorDer
    * The metadata extract mediator
    */
   mediatorMetadataExtract: MediatorRdfMetadataExtract;
+  /**
+   * Whether requests for patterns a composite resource already answers, or that are only there to
+   * find links, wait until the composite requests have been answered. Waiting keeps them from
+   * competing with the composites on the server, which evaluates everything sent to it at once, but
+   * it puts a round trip in front of the links these requests lead to, and with them the rest of the
+   * traversal. Off since 2026-11-30: on SolidBench it made every query that traverses beyond the pod
+   * a round trip slower (about 80 ms with the simulated latency), and the long queries were no faster.
+   * @default {false}
+   */
+  deferCompositeCoveredPatterns?: boolean;
 }

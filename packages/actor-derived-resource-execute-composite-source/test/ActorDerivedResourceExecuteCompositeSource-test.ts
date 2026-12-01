@@ -7,21 +7,38 @@ describe('ActorDerivedResourceExecuteCompositeSource', () => {
 
   beforeEach(() => {
     bus = new Bus({ name: 'bus' });
+    delete process.env.DERIVED_BOUND_COMPOSITES;
+    delete process.env.DERIVED_BOUND_TRACE;
   });
 
-  describe('An ActorDerivedResourceExecuteCompositeSource instance', () => {
-    let actor: ActorDerivedResourceExecuteCompositeSource;
+  afterEach(() => {
+    delete process.env.DERIVED_BOUND_COMPOSITES;
+    delete process.env.DERIVED_BOUND_TRACE;
+  });
 
-    beforeEach(() => {
-      actor = new ActorDerivedResourceExecuteCompositeSource({ name: 'actor', bus });
-    });
+  it('has bound composites and their trace off by default', () => {
+    const actor = new ActorDerivedResourceExecuteCompositeSource({ name: 'actor', bus });
+    expect(actor.boundComposites).toBe(false);
+    expect(actor.boundCompositeTrace).toBe(false);
+  });
 
-    it('should test', () => {
-      return expect(actor.test({ todo: true })).resolves.toPassTestVoid(); // TODO
+  it('takes both from its parameters', () => {
+    const actor = new ActorDerivedResourceExecuteCompositeSource({
+      name: 'actor',
+      bus,
+      boundComposites: true,
+      boundCompositeTrace: true,
     });
+    expect(actor.boundComposites).toBe(true);
+    expect(actor.boundCompositeTrace).toBe(true);
+  });
 
-    it('should run', () => {
-      return expect(actor.run({ todo: true })).resolves.toMatchObject({ todo: true }); // TODO
-    });
+  it.each([
+    'DERIVED_BOUND_COMPOSITES',
+    'DERIVED_BOUND_TRACE',
+  ])('refuses the environment variable %s it replaced', (variable) => {
+    process.env[variable] = '1';
+    expect(() => new ActorDerivedResourceExecuteCompositeSource({ name: 'actor', bus }))
+      .toThrow('set boundComposites and boundCompositeTrace on ActorDerivedResourceExecuteCompositeSource');
   });
 });

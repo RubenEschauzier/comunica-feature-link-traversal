@@ -43,8 +43,19 @@ export class ActorDerivedResourceExecuteCompositeSource extends ActorDerivedReso
   protected readonly dataFactory: ComunicaDataFactory = new DataFactory();
   protected readonly bindingsFactory = new BindingsFactory(this.dataFactory);
 
-  public constructor(args: IActorDerivedResourceExecuteArgs) {
+  public readonly boundComposites: boolean;
+  public readonly boundCompositeTrace: boolean;
+
+  public constructor(args: IActorDerivedResourceExecuteCompositeSourceArgs) {
     super(args);
+    if (process.env.DERIVED_BOUND_COMPOSITES !== undefined || process.env.DERIVED_BOUND_TRACE !== undefined) {
+      // The variables switched these on before they were parameters; ignoring them would run the engine without
+      // them, without a sign
+      throw new Error('DERIVED_BOUND_COMPOSITES and DERIVED_BOUND_TRACE are no longer read: set boundComposites ' +
+        'and boundCompositeTrace on ActorDerivedResourceExecuteCompositeSource in the engine config instead');
+    }
+    this.boundComposites = args.boundComposites ?? false;
+    this.boundCompositeTrace = args.boundCompositeTrace ?? false;
   }
 
   public async test(action: IActionDerivedResourceExecute): Promise<TestResult<IActorTest>> {
@@ -80,8 +91,9 @@ export class ActorDerivedResourceExecuteCompositeSource extends ActorDerivedReso
     const store = manager.getAggregatedStore();
     const skolemId = this.storeSkolemId(context);
 
-    const bound = ActorDerivedResourceExecuteCompositeSource.boundComposites();
-    const coordinator = bound ? BoundCompositeCoordinator.forQuery(adaptiveJoinController, manager) : undefined;
+    const coordinator = this.boundComposites ?
+      BoundCompositeCoordinator.forQuery(adaptiveJoinController, manager, this.boundCompositeTrace) :
+      undefined;
 
     // The blocks are disjoint over their operations, so they can all be sent without two composite
     // sources ever covering the same join entry
@@ -302,13 +314,6 @@ export class ActorDerivedResourceExecuteCompositeSource extends ActorDerivedReso
   }
 
   /**
-   * Whether bound composites are on: DERIVED_BOUND_COMPOSITES=1.
-   */
-  public static boundComposites(): boolean {
-    return process.env.DERIVED_BOUND_COMPOSITES === '1';
-  }
-
-  /**
    * The answers of a composite request whose anchors lie within the resource's domain: the resource is
    * authoritative for nothing else, so the base operators answer the rest.
    */
@@ -349,10 +354,10 @@ export class ActorDerivedResourceExecuteCompositeSource extends ActorDerivedReso
   }
 
   /**
-   * The rows of a block requested whole, counted in a trace once read in full (DERIVED_BOUND_TRACE=1).
+   * The rows of a block requested whole, counted in a trace once read in full (boundCompositeTrace).
    */
   protected traceWhole(block: ICompositeExecutionBlock, stream: BindingsStream): BindingsStream {
-    if (!BoundCompositeCoordinator.TRACE) {
+    if (!this.boundCompositeTrace) {
       return stream;
     }
     const sentAt = Date.now();
@@ -361,7 +366,7 @@ export class ActorDerivedResourceExecuteCompositeSource extends ActorDerivedReso
       rows++;
       return binding;
     });
-    counted.on('end', () => BoundCompositeCoordinator.trace({
+    counted.on('end', () => BoundCompositeCoordinator.writeTrace({
       e: 'whole',
       pod: block.resource.baseUrl,
       ops: block.operations.length,
@@ -597,4 +602,20 @@ export class ActorDerivedResourceExecuteCompositeSource extends ActorDerivedReso
       this.algebraFactory.createBgp(patterns) :
       this.algebraFactory.createJoin(operations);
   }
+}
+
+export interface IActorDerivedResourceExecuteCompositeSourceArgs extends IActorDerivedResourceExecuteArgs {
+  /**
+   * Whether composite blocks are bound (bound composites): a block without a constant that shares a variable with
+   * the region of a constant is asked only for the values that region's one-shot seeds bind, instead of whole
+   * (see BoundCompositeCoordinator).
+   * @default {false}
+   */
+  boundComposites?: boolean;
+  /**
+   * Whether bound composites write a trace of seed values, decisions and requests to stderr, one
+   * `[bound-trace] {json}` line per event, and blocks requested whole a line with their rows once read in full.
+   * @default {false}
+   */
+  boundCompositeTrace?: boolean;
 }

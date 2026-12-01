@@ -272,3 +272,18 @@ describe('BoundCompositeCoordinator', () => {
     expect(m.held).toBe(0);
   });
 });
+
+describe('BoundCompositeCoordinator trace', () => {
+  it('is written only by a coordinator made with it', () => {
+    const write = jest.spyOn(process.stderr, 'write').mockImplementation(() => true);
+    try {
+      new BoundCompositeCoordinator(manager()).trace({ e: 'quiet' });
+      expect(write).not.toHaveBeenCalled();
+      BoundCompositeCoordinator.forQuery({}, manager(), true).trace({ e: 'traced' });
+      expect(write).toHaveBeenCalledTimes(1);
+      expect(String(write.mock.calls[0][0])).toMatch(/^\[bound-trace\] \{"t":\d+,"e":"traced"\}\n$/u);
+    } finally {
+      write.mockRestore();
+    }
+  });
+});

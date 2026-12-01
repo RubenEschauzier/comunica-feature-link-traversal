@@ -10,6 +10,7 @@
     {
       "@id": "urn:comunica:default:derived-resource-partition/actors#star-first",
       "@type": "ActorDerivedResourcePartitionStarFirst",
+      "extendBlocks": false,
       "mediatorDerivedResourcePropose": {
         "@id": "urn:comunica:default:derived-resource-propose/mediators#main"
       }

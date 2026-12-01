@@ -10,9 +10,17 @@ import { Algebra, AlgebraFactory, algebraUtils } from '@comunica/utils-algebra';
  */
 export class ActorDerivedResourcePartitionStarFirst extends ActorDerivedResourcePartition {
   protected readonly algebraFactory = new AlgebraFactory();
+  public readonly extendBlocks: boolean;
 
-  public constructor(args: IActorDerivedResourcePartitionArgs) {
+  public constructor(args: IActorDerivedResourcePartitionStarFirstArgs) {
     super(args);
+    if (process.env.DERIVED_EXTEND_BLOCKS !== undefined) {
+      // The variable switched extended blocks on before they were a parameter; ignoring it would run the engine
+      // without them, without a sign
+      throw new Error('DERIVED_EXTEND_BLOCKS is no longer read: set extendBlocks on ' +
+        'ActorDerivedResourcePartitionStarFirst in the engine config instead');
+    }
+    this.extendBlocks = args.extendBlocks ?? false;
   }
 
   public async test(action: IActionDerivedResourcePartition): Promise<TestResult<IActorDerivedResourcePartitionTest>> {
@@ -74,8 +82,8 @@ export class ActorDerivedResourcePartitionStarFirst extends ActorDerivedResource
         anchorTerms: block.anchorTerms,
       });
     }
-    if (process.env.DERIVED_EXTEND_BLOCKS === '1') {
-      return await this.extendBlocks(action, blocks, claimed);
+    if (this.extendBlocks) {
+      return await this.extendCompositeBlocks(action, blocks, claimed);
     }
     return blocks;
   }
@@ -90,7 +98,7 @@ export class ActorDerivedResourcePartitionStarFirst extends ActorDerivedResource
    * A pattern held by a block of its own is taken over, and that block dropped: on its own it is the request
    * a pattern-level resource makes as well, while within the larger block it no longer needs one.
    */
-  protected async extendBlocks(
+  protected async extendCompositeBlocks(
     action: IActionDerivedResourcePartition,
     blocks: ICompositeExecutionBlock[],
     claimed: Set<Algebra.Operation>,
@@ -214,4 +222,14 @@ export class ActorDerivedResourcePartitionStarFirst extends ActorDerivedResource
       // rest of the query to join over, and the block does not wait on another block to bind it
       right.features.constantCount - left.features.constantCount;
   }
+}
+
+export interface IActorDerivedResourcePartitionStarFirstArgs extends IActorDerivedResourcePartitionArgs {
+  /**
+   * Whether every composite block is extended with the stars hanging off its object variables, when the resource
+   * answers the larger block (extended blocks): a star and the stars its objects lead to then go to the resource as
+   * one sub-query.
+   * @default {false}
+   */
+  extendBlocks?: boolean;
 }

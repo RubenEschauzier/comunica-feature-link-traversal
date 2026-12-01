@@ -108,30 +108,29 @@ export class BoundCompositeCoordinator {
    * be bound.
    */
   public static MAX_BATCH = 500;
-  /**
-   * Whether to write a trace of seed values, decisions and requests to stderr (DERIVED_BOUND_TRACE=1), one
-   * `[bound-trace] {json}` line per event, each with the wall time `t` in ms.
-   */
-  public static TRACE = process.env.DERIVED_BOUND_TRACE === '1';
-
   private static readonly perQuery = new WeakMap<object, BoundCompositeCoordinator>();
 
   /**
    * The coordinator of the query the given object (its adaptive join controller) is unique to.
+   * @param query The object unique to the query.
+   * @param manager The query's link traversal manager.
+   * @param trace Whether the coordinator writes a trace (see writeTrace).
    */
-  public static forQuery(query: object, manager: ILinkTraversalManager): BoundCompositeCoordinator {
+  public static forQuery(query: object, manager: ILinkTraversalManager, trace = false): BoundCompositeCoordinator {
     let coordinator = BoundCompositeCoordinator.perQuery.get(query);
     if (coordinator === undefined) {
-      coordinator = new BoundCompositeCoordinator(manager);
+      coordinator = new BoundCompositeCoordinator(manager, trace);
       BoundCompositeCoordinator.perQuery.set(query, coordinator);
     }
     return coordinator;
   }
 
-  public static trace(event: Record<string, unknown>): void {
-    if (BoundCompositeCoordinator.TRACE) {
-      process.stderr.write(`[bound-trace] ${JSON.stringify({ t: Date.now(), ...event })}\n`);
-    }
+  /**
+   * Writes one event of a trace of seed values, decisions and requests to stderr: one `[bound-trace] {json}` line,
+   * with the wall time `t` in ms.
+   */
+  public static writeTrace(event: Record<string, unknown>): void {
+    process.stderr.write(`[bound-trace] ${JSON.stringify({ t: Date.now(), ...event })}\n`);
   }
 
   /**
@@ -166,7 +165,16 @@ export class BoundCompositeCoordinator {
     fallbacks: 0,
   };
 
-  public constructor(private readonly manager: ILinkTraversalManager) {}
+  public constructor(private readonly manager: ILinkTraversalManager, private readonly traced = false) {}
+
+  /**
+   * Writes the event to the trace, if this coordinator writes one.
+   */
+  public trace(event: Record<string, unknown>): void {
+    if (this.traced) {
+      BoundCompositeCoordinator.writeTrace(event);
+    }
+  }
 
   /**
    * The patterns of the regions around the constants of a join's patterns: the star of every subject a constant
@@ -257,7 +265,7 @@ export class BoundCompositeCoordinator {
     this.tappedBase.add(controller);
     const plan = BoundCompositeCoordinator.seedPlan(operations);
     this.plan = new Map([ ...this.plan ?? [], ...plan ]);
-    BoundCompositeCoordinator.trace({ e: 'plan', plan: [ ...plan.values() ].map(source =>
+    this.trace({ e: 'plan', plan: [ ...plan.values() ].map(source =>
       ({ v: source.variable, kind: source.kind, from: source.from })) });
     const patternKey = (pattern: Algebra.Pattern): string => [ pattern.subject, pattern.predicate, pattern.object ]
       .map(term => `${term.termType}|${term.value}`).join(' ');
@@ -307,7 +315,7 @@ export class BoundCompositeCoordinator {
     this.seedsOpen++;
     this.statistics.seeds++;
     this.updateHold();
-    BoundCompositeCoordinator.trace({ e: 'seed', pod: label, v: variables.map(variable => variable.value) });
+    this.trace({ e: 'seed', pod: label, v: variables.map(variable => variable.value) });
     let released = false;
     let rows = 0;
     const release = (): void => {
@@ -315,7 +323,7 @@ export class BoundCompositeCoordinator {
         released = true;
         this.seedsOpen--;
         this.updateHold();
-        BoundCompositeCoordinator.trace({ e: 'seed-end', pod: label, rows });
+        this.trace({ e: 'seed-end', pod: label, rows });
       }
     };
     const tapped = stream.map((binding) => {
@@ -347,7 +355,7 @@ export class BoundCompositeCoordinator {
     const known = this.values.get(variable.value)?.size ?? 0;
     const whole = (reason: string): false => {
       this.statistics.wholeInstead++;
-      BoundCompositeCoordinator.trace({ e: 'target', pod: label, v: variable.value, decision: 'whole', reason, known });
+      this.trace({ e: 'target', pod: label, v: variable.value, decision: 'whole', reason, known });
       return false;
     };
     const source = this.plan?.get(variable.value);
@@ -378,7 +386,7 @@ export class BoundCompositeCoordinator {
     }
     this.targets.push(target);
     this.statistics.targets++;
-    BoundCompositeCoordinator.trace({
+    this.trace({
       e: 'target',
       pod: label,
       v: variable.value,
@@ -401,7 +409,7 @@ export class BoundCompositeCoordinator {
       return;
     }
     values.set(key, term);
-    BoundCompositeCoordinator.trace({ e: 'value', v: variable, from, n: values.size });
+    this.trace({ e: 'value', v: variable, from, n: values.size });
     for (const target of this.targets) {
       if (target.variable.value === variable && !target.failed && !target.sent.has(key)) {
         target.pending.set(key, term);
@@ -458,7 +466,7 @@ export class BoundCompositeCoordinator {
     for (let attempt = 1; attempt <= 2; attempt++) {
       try {
         const rows = await target.send(batch);
-        BoundCompositeCoordinator.trace({
+        this.trace({
           e: 'answer',
           pod: target.label,
           v: target.variable.value,
@@ -477,7 +485,7 @@ export class BoundCompositeCoordinator {
     target.failed = true;
     target.pending.clear();
     this.statistics.fallbacks++;
-    BoundCompositeCoordinator.trace({ e: 'fallback', pod: target.label, v: target.variable.value });
+    this.trace({ e: 'fallback', pod: target.label, v: target.variable.value });
     if (target.sendWhole) {
       try {
         await target.sendWhole();

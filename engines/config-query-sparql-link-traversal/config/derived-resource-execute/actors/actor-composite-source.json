@@ -9,7 +9,9 @@
   "actors": [
     {
       "@id": "urn:comunica:default:derived-resource-execute/actors#composite-source",
-      "@type": "ActorDerivedResourceExecuteCompositeSource"
+      "@type": "ActorDerivedResourceExecuteCompositeSource",
+      "boundComposites": false,
+      "boundCompositeTrace": false
     }
   ]
 }

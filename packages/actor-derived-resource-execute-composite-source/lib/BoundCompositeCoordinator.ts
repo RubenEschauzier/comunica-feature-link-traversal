@@ -16,6 +16,33 @@ import type { AsyncIterator } from 'asynciterator';
 export type SeedKind = 'one-shot' | 'trickling';
 
 /**
+ * The rules of a coordinator, and its trace.
+ */
+export interface IBoundCompositeOptions {
+  /**
+   * Whether targets with a trickling seed are bound as well, rather than requested whole.
+   * @default {false}
+   */
+  bindTrickling?: boolean;
+  /**
+   * The most values a variable may have when a target is found for it to be bound; above, the target is requested
+   * whole.
+   * @default {500}
+   */
+  maxKnownValues?: number;
+  /**
+   * The most values one request is sent with.
+   * @default {500}
+   */
+  batchSize?: number;
+  /**
+   * Whether to write a trace (see writeTrace).
+   * @default {false}
+   */
+  trace?: boolean;
+}
+
+/**
  * Where the seed values of one variable come from: the base operator of a pattern holding a constant, or one
  * step on from a variable that is itself seeded (`from`), along a pattern of the region.
  */
@@ -94,18 +121,19 @@ export interface IBaseTupleSource {
  * Whether a newly found resource is a target or requested whole is decided when it is found. Only one-shot seeds
  * are bound: their values come from the one resource a constant subject names, so they settle at once, and every
  * target is answered in one request. A trickling seed keeps finding values as long as traversal runs, and every
- * value found late costs a request to every target, so its targets are requested whole. A resource is requested
- * whole as well when its variable has no seed source in the query (a target would wait forever), or when the
- * values found so far do not fit in one request (MAX_BATCH): binding then costs a request per batch per target,
- * while the targets bound before keep receiving values.
+ * value found late costs a request to every target, so its targets are requested whole (unless bindTrickling). A
+ * resource is requested whole as well when its variable has no seed source in the query (a target would wait
+ * forever), or when more values are known than maxKnownValues: binding then costs a request per batch per target,
+ * while the targets bound before keep receiving values. A request carries at most batchSize values.
+ *
+ * The rules are options (IBoundCompositeOptions) so that what they prevent can be measured with them off.
  *
  * As long as a seed is still read or a request is waiting or underway, traversal is kept from ending, as it would
  * otherwise close the join to composite sources that still have to come.
  */
 export class BoundCompositeCoordinator {
   /**
-   * The most values one request is sent with, and the most a variable may have when a target is found for it to
-   * be bound.
+   * The default of the options maxKnownValues and batchSize.
    */
   public static MAX_BATCH = 500;
   private static readonly perQuery = new WeakMap<object, BoundCompositeCoordinator>();
@@ -114,12 +142,16 @@ export class BoundCompositeCoordinator {
    * The coordinator of the query the given object (its adaptive join controller) is unique to.
    * @param query The object unique to the query.
    * @param manager The query's link traversal manager.
-   * @param trace Whether the coordinator writes a trace (see writeTrace).
+   * @param options The coordinator's rules and trace, for a coordinator made now.
    */
-  public static forQuery(query: object, manager: ILinkTraversalManager, trace = false): BoundCompositeCoordinator {
+  public static forQuery(
+    query: object,
+    manager: ILinkTraversalManager,
+    options: IBoundCompositeOptions = {},
+  ): BoundCompositeCoordinator {
     let coordinator = BoundCompositeCoordinator.perQuery.get(query);
     if (coordinator === undefined) {
-      coordinator = new BoundCompositeCoordinator(manager, trace);
+      coordinator = new BoundCompositeCoordinator(manager, options);
       BoundCompositeCoordinator.perQuery.set(query, coordinator);
     }
     return coordinator;
@@ -165,7 +197,20 @@ export class BoundCompositeCoordinator {
     fallbacks: 0,
   };
 
-  public constructor(private readonly manager: ILinkTraversalManager, private readonly traced = false) {}
+  private readonly traced: boolean;
+  private readonly bindTrickling: boolean;
+  private readonly maxKnownValues: number;
+  private readonly batchSize: number;
+
+  public constructor(private readonly manager: ILinkTraversalManager, options: IBoundCompositeOptions = {}) {
+    this.traced = options.trace ?? false;
+    this.bindTrickling = options.bindTrickling ?? false;
+    this.maxKnownValues = options.maxKnownValues ?? BoundCompositeCoordinator.MAX_BATCH;
+    this.batchSize = options.batchSize ?? BoundCompositeCoordinator.MAX_BATCH;
+    if (!(this.batchSize >= 1)) {
+      throw new Error(`batchSize must be at least 1, not ${this.batchSize}`);
+    }
+  }
 
   /**
    * Writes the event to the trace, if this coordinator writes one.
@@ -363,11 +408,11 @@ export class BoundCompositeCoordinator {
       this.statistics.noSeed++;
       return whole('no-seed');
     }
-    if (source?.kind === 'trickling') {
+    if (source?.kind === 'trickling' && !this.bindTrickling) {
       this.statistics.trickling++;
       return whole('trickling');
     }
-    if (known > BoundCompositeCoordinator.MAX_BATCH) {
+    if (known > this.maxKnownValues) {
       this.statistics.tooMany++;
       return whole('too-many');
     }
@@ -438,7 +483,7 @@ export class BoundCompositeCoordinator {
     }
     const batch: RDF.Term[] = [];
     for (const [ key, term ] of target.pending) {
-      if (batch.length >= BoundCompositeCoordinator.MAX_BATCH) {
+      if (batch.length >= this.batchSize) {
         break;
       }
       batch.push(term);

@@ -11,7 +11,10 @@
       "@id": "urn:comunica:default:derived-resource-execute/actors#composite-source",
       "@type": "ActorDerivedResourceExecuteCompositeSource",
       "boundComposites": false,
-      "boundCompositeTrace": false
+      "boundCompositeTrace": false,
+      "boundCompositeBindTrickling": false,
+      "boundCompositeMaxKnownValues": 500,
+      "boundCompositeBatchSize": 500
     }
   ]
 }

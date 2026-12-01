@@ -45,6 +45,9 @@ export class ActorDerivedResourceExecuteCompositeSource extends ActorDerivedReso
 
   public readonly boundComposites: boolean;
   public readonly boundCompositeTrace: boolean;
+  public readonly boundCompositeBindTrickling: boolean;
+  public readonly boundCompositeMaxKnownValues: number;
+  public readonly boundCompositeBatchSize: number;
 
   public constructor(args: IActorDerivedResourceExecuteCompositeSourceArgs) {
     super(args);
@@ -56,6 +59,9 @@ export class ActorDerivedResourceExecuteCompositeSource extends ActorDerivedReso
     }
     this.boundComposites = args.boundComposites ?? false;
     this.boundCompositeTrace = args.boundCompositeTrace ?? false;
+    this.boundCompositeBindTrickling = args.boundCompositeBindTrickling ?? false;
+    this.boundCompositeMaxKnownValues = args.boundCompositeMaxKnownValues ?? BoundCompositeCoordinator.MAX_BATCH;
+    this.boundCompositeBatchSize = args.boundCompositeBatchSize ?? BoundCompositeCoordinator.MAX_BATCH;
   }
 
   public async test(action: IActionDerivedResourceExecute): Promise<TestResult<IActorTest>> {
@@ -92,7 +98,12 @@ export class ActorDerivedResourceExecuteCompositeSource extends ActorDerivedReso
     const skolemId = this.storeSkolemId(context);
 
     const coordinator = this.boundComposites ?
-      BoundCompositeCoordinator.forQuery(adaptiveJoinController, manager, this.boundCompositeTrace) :
+      BoundCompositeCoordinator.forQuery(adaptiveJoinController, manager, {
+        trace: this.boundCompositeTrace,
+        bindTrickling: this.boundCompositeBindTrickling,
+        maxKnownValues: this.boundCompositeMaxKnownValues,
+        batchSize: this.boundCompositeBatchSize,
+      }) :
       undefined;
 
     // The blocks are disjoint over their operations, so they can all be sent without two composite
@@ -618,4 +629,22 @@ export interface IActorDerivedResourceExecuteCompositeSourceArgs extends IActorD
    * @default {false}
    */
   boundCompositeTrace?: boolean;
+  /**
+   * Whether bound composites bind targets with a trickling seed (one from a constant object, whose values keep
+   * coming while traversal runs) as well. Off, they are requested whole: every value found late would cost a
+   * request to every target. On only to measure what that rule prevents.
+   * @default {false}
+   */
+  boundCompositeBindTrickling?: boolean;
+  /**
+   * The most values a variable may have when a target is found for bound composites to bind it; above, the target
+   * is requested whole.
+   * @default {500}
+   */
+  boundCompositeMaxKnownValues?: number;
+  /**
+   * The most values one bound request is sent with; more values go in further requests, one after the other.
+   * @default {500}
+   */
+  boundCompositeBatchSize?: number;
 }

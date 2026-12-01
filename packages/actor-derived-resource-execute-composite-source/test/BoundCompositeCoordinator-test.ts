@@ -242,6 +242,59 @@ describe('BoundCompositeCoordinator', () => {
     expect(coordinator.statistics.trickling).toBe(1);
   });
 
+  it('binds targets with a trickling seed with bindTrickling', () => {
+    const coordinator = new BoundCompositeCoordinator(manager(), { bindTrickling: true });
+    coordinator.tapRegion(controllerOf([]), [
+      p(product, 'type', iri('T')),
+    ]);
+    expect(coordinator.addTarget(product, target().send)).toBe(true);
+    expect(coordinator.statistics.trickling).toBe(0);
+  });
+
+  it('binds more known values than maxKnownValues allows only with a higher one, in batches of batchSize', async() => {
+    const fill = async(coordinator: BoundCompositeCoordinator): Promise<void> => {
+      const s = seed();
+      drain(coordinator.tapSeed(s.stream, [ product ]).stream);
+      for (const value of [ 'http://p/1', 'http://p/2', 'http://p/3', 'http://p/4', 'http://p/5' ]) {
+        s.push(value);
+      }
+      await tick();
+    };
+    const strict = new BoundCompositeCoordinator(manager(), { maxKnownValues: 4, batchSize: 2 });
+    await fill(strict);
+    expect(strict.addTarget(product, target().send)).toBe(false);
+    expect(strict.statistics.tooMany).toBe(1);
+
+    const batched = new BoundCompositeCoordinator(manager(), { maxKnownValues: 5, batchSize: 2 });
+    await fill(batched);
+    const t = target();
+    expect(batched.addTarget(product, t.send)).toBe(true);
+    for (let i = 0; i < 3; i++) {
+      t.answer();
+      await tick();
+    }
+    expect(t.sent).toEqual([[ 'http://p/1', 'http://p/2' ], [ 'http://p/3', 'http://p/4' ], [ 'http://p/5' ]]);
+    expect(batched.statistics.requests).toBe(3);
+  });
+
+  it('sends every known value in one request with a batchSize above their number', async() => {
+    const coordinator = new BoundCompositeCoordinator(manager(), { maxKnownValues: 1000, batchSize: 1000 });
+    const s = seed();
+    drain(coordinator.tapSeed(s.stream, [ product ]).stream);
+    const values = Array.from({ length: 600 }, (_, i) => `http://p/${i}`);
+    for (const value of values) {
+      s.push(value);
+    }
+    await tick();
+    const t = target();
+    expect(coordinator.addTarget(product, t.send)).toBe(true);
+    expect(t.sent).toEqual([ values ]);
+  });
+
+  it('refuses a batchSize below 1', () => {
+    expect(() => new BoundCompositeCoordinator(manager(), { batchSize: 0 })).toThrow('batchSize must be at least 1');
+  });
+
   it('retries a failed bound request once, then requests the block whole and sends no more bound requests', async() => {
     const m = manager();
     const coordinator = new BoundCompositeCoordinator(m);
@@ -279,7 +332,7 @@ describe('BoundCompositeCoordinator trace', () => {
     try {
       new BoundCompositeCoordinator(manager()).trace({ e: 'quiet' });
       expect(write).not.toHaveBeenCalled();
-      BoundCompositeCoordinator.forQuery({}, manager(), true).trace({ e: 'traced' });
+      BoundCompositeCoordinator.forQuery({}, manager(), { trace: true }).trace({ e: 'traced' });
       expect(write).toHaveBeenCalledTimes(1);
       expect(String(write.mock.calls[0][0])).toMatch(/^\[bound-trace\] \{"t":\d+,"e":"traced"\}\n$/u);
     } finally {

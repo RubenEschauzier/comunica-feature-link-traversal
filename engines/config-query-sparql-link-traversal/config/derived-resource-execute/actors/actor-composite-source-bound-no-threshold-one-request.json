@@ -1,0 +1,21 @@
+{
+  "@context": [
+    "https://linkedsoftwaredependencies.org/bundles/npm/@comunica/runner/^5.0.0/components/context.jsonld",
+
+    "https://linkedsoftwaredependencies.org/bundles/npm/@comunica/actor-derived-resource-execute-composite-source/^0.0.0/components/context.jsonld"
+  ],
+  "@id": "urn:comunica:default:Runner",
+  "@type": "Runner",
+  "actors": [
+    {
+      "@id": "urn:comunica:default:derived-resource-execute/actors#composite-source",
+      "comment": "As actor-composite-source-bound.json, binding however many values are known (up to 1000000), all in one request: a rule and the batch limit off, to measure what they prevent.",
+      "@type": "ActorDerivedResourceExecuteCompositeSource",
+      "boundComposites": true,
+      "boundCompositeTrace": false,
+      "boundCompositeBindTrickling": false,
+      "boundCompositeMaxKnownValues": 1000000,
+      "boundCompositeBatchSize": 1000000
+    }
+  ]
+}

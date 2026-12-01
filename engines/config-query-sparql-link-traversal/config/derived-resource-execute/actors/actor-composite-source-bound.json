@@ -12,7 +12,10 @@
       "comment": "As actor-composite-source.json, with bound composites: a block sharing a variable with the region of a constant is asked only for the values its one-shot seeds bind.",
       "@type": "ActorDerivedResourceExecuteCompositeSource",
       "boundComposites": true,
-      "boundCompositeTrace": false
+      "boundCompositeTrace": false,
+      "boundCompositeBindTrickling": false,
+      "boundCompositeMaxKnownValues": 500,
+      "boundCompositeBatchSize": 500
     }
   ]
 }

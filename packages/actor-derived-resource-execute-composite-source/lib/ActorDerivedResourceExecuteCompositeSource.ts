@@ -438,6 +438,10 @@ export class ActorDerivedResourceExecuteCompositeSource extends ActorDerivedReso
   /**
    * Sends one bound request for the block, joined with the given values of the variable, and hands its answer
    * to the join with a claim for those values. Resolves once the answer has been read in full.
+   *
+   * When the variable is an anchor, only the values within the resource's domain are sent: the resource is
+   * authoritative for nothing else (see withinDomain), so the others would get no rows. Without any such value,
+   * no request is sent.
    */
   protected sendBound(
     block: ICompositeExecutionBlock,
@@ -448,6 +452,15 @@ export class ActorDerivedResourceExecuteCompositeSource extends ActorDerivedReso
     store: IAggregatedStore,
     skolemId: string | undefined,
   ): Promise<number> {
+    if (block.anchorTerms.some(term => term.equals(variable))) {
+      const domain = block.resource.baseUrl;
+      const domainIsDelimited = isDomainDelimited(domain);
+      values = values.filter(value =>
+        value.termType === 'BlankNode' || isWithinDomain(value.value, domain, domainIsDelimited));
+      if (values.length === 0) {
+        return Promise.resolve(0);
+      }
+    }
     const bindings = values.map(value => this.bindingsFactory.bindings([[ variable, value ]]));
     const answers = block.resource.querySource.queryBindings(
       this.blockQuery(block, context),

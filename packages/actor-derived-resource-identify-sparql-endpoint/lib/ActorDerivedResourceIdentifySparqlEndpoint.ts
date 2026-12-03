@@ -20,11 +20,14 @@ import { QuerySourceSparqlEndpoint } from './QuerySourceSparqlEndpoint';
 export class ActorDerivedResourceIdentifySparqlEndpoint extends ActorDerivedResourceIdentify {
   public readonly mediatorQuerySourceIdentifyHypermedia: MediatorQuerySourceIdentifyHypermedia;
   public readonly interfaceTypes: string[];
+  public readonly maxBatchSize: number;
 
   public constructor(args: IActorDerivedResourceIdentifySparqlEndpointArgs) {
     super(args);
     this.mediatorQuerySourceIdentifyHypermedia = args.mediatorQuerySourceIdentifyHypermedia;
     this.interfaceTypes = args.interfaceTypes;
+    // Also defaulted here, for an engine whose compiled config predates the parameter
+    this.maxBatchSize = args.maxBatchSize ?? 50;
   }
 
   public async test(action: IActionDerivedResourceIdentify): Promise<TestResult<IActorTest>> {
@@ -47,7 +50,13 @@ export class ActorDerivedResourceIdentifySparqlEndpoint extends ActorDerivedReso
       context: action.context,
     });
     const dataFactory = action.context.getSafe(KeysInitQuery.dataFactory);
-    const querySource = new QuerySourceSparqlEndpoint(url, source, new AlgebraFactory(dataFactory), dataFactory);
+    const querySource = new QuerySourceSparqlEndpoint(
+      url,
+      source,
+      new AlgebraFactory(dataFactory),
+      dataFactory,
+      this.maxBatchSize,
+    );
 
     return {
       derivedResourceIdentified: {
@@ -77,4 +86,13 @@ export interface IActorDerivedResourceIdentifySparqlEndpointArgs extends IActorD
    * @default {http://rdfs.org/ns/void#sparqlEndpoint}
    */
   interfaceTypes: string[];
+  /**
+   * The most patterns sent to an endpoint in one request. The patterns the triple pattern execute
+   * actor asks of one endpoint at once go out as a single CONSTRUCT over their UNION, instead of a
+   * request each: on FedShop about 15 per endpoint (q12, 2026-12-02), whose serialization and
+   * round trips kept the engine's core busy. 1 sends each pattern on its own, as before.
+   * @range {integer}
+   * @default {50}
+   */
+  maxBatchSize: number;
 }

@@ -1,9 +1,11 @@
 {
   "@context": [
-    "https://linkedsoftwaredependencies.org/bundles/npm/@comunica/config-query-sparql/^5.0.0/components/context.jsonld"
+    "https://linkedsoftwaredependencies.org/bundles/npm/@comunica/config-query-sparql/^5.0.0/components/context.jsonld",
+    "https://linkedsoftwaredependencies.org/bundles/npm/@comunica/config-query-sparql-link-traversal/^0.0.0/components/context.jsonld"
   ],
   "import": [
     "ccqs:config/http/actors-fetch.json",
-    "ccqs:config/http/actors-wayback.json"
+    "ccqs:config/http/actors-wayback.json",
+    "ccqslt:config/http/actors-limit-open-sparql.json"
   ]
 }

@@ -53,7 +53,8 @@
     "ccqs:config/dereference-rdf/actors.json",
     "ccqs:config/dereference-rdf/mediators.json",
 
-    "ccqslt:config/rdf-join/actors-inner-no-bind.json",
+    "ccqslt:config/rdf-join/actors-inner-no-bind-no-nested-loop.json",
+    "ccqslt:config/rdf-join/actors-inner-nested-loop.json",
     "ccqs:config/rdf-join/actors-minus.json",
     "ccqs:config/rdf-join/actors-optional.json",
 

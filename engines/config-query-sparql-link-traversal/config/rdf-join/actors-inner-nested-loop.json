@@ -1,0 +1,16 @@
+{
+  "comment": "The nested-loop inner join on its own. Added to actors-inner-no-bind-no-nested-loop.json, it gives the SolidBench configs the inner joins they had before 1 Dec 2026: the nested-loop join is the only one there that joins entries with undefined shared variables (interactive-short-2 to -5).",
+  "@context": [
+    "https://linkedsoftwaredependencies.org/bundles/npm/@comunica/runner/^5.0.0/components/context.jsonld",
+    "https://linkedsoftwaredependencies.org/bundles/npm/@comunica/actor-rdf-join-inner-nestedloop/^5.0.0/components/context.jsonld"
+  ],
+  "@id": "urn:comunica:default:Runner",
+  "@type": "Runner",
+  "actors": [
+    {
+      "@id": "urn:comunica:default:rdf-join/actors#inner-nested-loop",
+      "@type": "ActorRdfJoinNestedLoop",
+      "mediatorJoinSelectivity": { "@id": "urn:comunica:default:rdf-join-selectivity/mediators#main" }
+    }
+  ]
+}

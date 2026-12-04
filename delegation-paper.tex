@@ -278,6 +278,52 @@ are exactly those two, while $tp_1$, binding only $?o_1$, is not prunable. Bindi
 entry point buys back one level of pruning depth, and moves the prunable pattern along
 the path.
 
+% ---------------------------------------------------------------------------------------
+\paragraph{TODO (gap): composite resources registered during execution.}
+\textbf{TODO.} The Generalised Pruning lemma assumes the filter of $CR$ is in place before
+any mapping of $B$ is stored. In practice $CR$ is discovered, and answers, while the query
+runs, at some time $\tau_A$. Mappings stored before $\tau_A$ cannot be pruned
+retroactively, as they may already have been joined or emitted, yet $CR$ returns their
+solutions as well. Without a rule saying which route produces which solution, a solution
+of $B$ is produced by both routes, or by neither. The lemma's per-operator filter settles
+this only for stars; for paths it produced duplicates (found and fixed 2026-11-23 in the
+SteMs implementation, see \texttt{StemsClaimRouting-test} with chain blocks).
+
+Sketch of how to present it (new subsection after the corollary, ``Composite Resources
+Arriving During Execution''):
+\begin{enumerate}
+  \item \emph{Setting.} Every tuple stored by an operator gets a timestamp from one global
+    counter, and registering the filter of $CR$ takes one as well, $\tau_A$. The SteMs
+    timestamp rule (a probe only joins tuples stored no later than its initiator) already
+    makes the base plan produce every combination of tuples once.
+  \item \emph{Definition (route assignment).} For $\nu \in B(A)$ with base parts
+    $t_1, \dots, t_k$, let $\mathit{ts}(\nu) = \max_i \mathit{ts}(t_i)$. The base plan
+    produces $\nu$ iff $\mathit{ts}(\nu) < \tau_A$; $CR$ produces it otherwise. Which part
+    arrives last plays no role, so this holds for any block shape.
+  \item \emph{Both sides are decidable.}
+    (a) $CR$ side: a row $\nu$ of $CR$ is dropped iff every covered operator holds an
+    agreeing tuple stored before $\tau_A$. This is decidable when the row arrives, as such
+    tuples are stored by then.
+    (b) Base side: a mapping $\mu$ is dropped iff it binds all of
+    $\mathit{anchors}_V(B)$ within $A$ and contains a part of $B$ stored after $\tau_A$.
+    For an operator satisfying the lemma's condition this is decided on insertion (the
+    tuple is itself such a part). For every other operator it is deferred to the first
+    intermediate result binding all anchors, which exists because every solution binds
+    them. Soundness follows from the ($\Leftarrow$) direction of the lemma applied to that
+    intermediate result, so the deferral does not contradict the ($\Rightarrow$) direction.
+  \item \emph{Proposition (exactly once).} Every $\nu \in B(A)$ is produced by exactly one
+    route. Proof: the two sides drop complementary sets, split on
+    $\mathit{ts}(\nu) < \tau_A$.
+  \item \emph{Remarks.} For stars every operator satisfies the lemma's condition, so the
+    deferred check never fires and the construction reduces to the lemma. For paths the
+    Corollary shows at most one depth-$1$ operator does, so the deferred check is what
+    makes delegation of paths exact. Cost: each intermediate result carries the timestamps
+    of its parts (one per operator). A block answered by several pods has one $\tau$ per
+    domain (the earliest if domains are nested). If bound composite requests are added,
+    $\tau$ becomes per (domain, bound value).
+\end{enumerate}
+% ---------------------------------------------------------------------------------------
+
 \subsection*{Methodology}
 
 The lemma is awkward to apply per operator, since it asks each one to reason about the

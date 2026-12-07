@@ -25,8 +25,8 @@ export interface IBoundCompositeOptions {
    */
   bindTrickling?: boolean;
   /**
-   * The most values a variable may have when a target is found for it to be bound; above, the target is requested
-   * whole.
+   * The most values a variable may have for its targets to be bound. A target found when more are known is
+   * requested whole; a bound target is requested whole once more become known, after its request underway.
    * @default {500}
    */
   maxKnownValues?: number;
@@ -76,9 +76,11 @@ export interface IBoundTarget {
    */
   send: (values: RDF.Term[]) => Promise<number | void>;
   /**
-   * Requests the block whole instead, once bound requests failed; resolves with the number of rows.
+   * Requests the block whole instead, once bound requests failed or too many values became known, leaving out the
+   * rows of the given values (keyed by boundValueKey), which bound requests answered already; resolves with the
+   * number of rows.
    */
-  sendWhole?: () => Promise<number | void>;
+  sendWhole?: (answered: ReadonlySet<string>) => Promise<number | void>;
   /**
    * The values sent so far, keyed by boundValueKey.
    */
@@ -89,9 +91,14 @@ export interface IBoundTarget {
   pending: Map<string, RDF.Term>;
   inFlight: boolean;
   /**
-   * Set once bound requests failed and the block was requested whole: no further bound requests go out.
+   * Set once the block was requested whole instead, as bound requests failed or too many values became known: no
+   * further bound requests go out.
    */
   failed: boolean;
+  /**
+   * Whether the whole request that replaced the bound ones is still underway.
+   */
+  wholeInFlight: boolean;
 }
 
 /**
@@ -123,8 +130,11 @@ export interface IBaseTupleSource {
  * target is answered in one request. A trickling seed keeps finding values as long as traversal runs, and every
  * value found late costs a request to every target, so its targets are requested whole (unless bindTrickling). A
  * resource is requested whole as well when its variable has no seed source in the query (a target would wait
- * forever), or when more values are known than maxKnownValues: binding then costs a request per batch per target,
- * while the targets bound before keep receiving values. A request carries at most batchSize values.
+ * forever), or when more values are known than maxKnownValues: binding then costs a request per batch per target.
+ * A target bound before switches to whole once more values than maxKnownValues are known, when its request underway
+ * is answered: one-shot seed values reach the coordinator through the join, so a large seed can still be mostly
+ * unknown when targets are found. Its whole request leaves out the rows of the values already answered, as the join
+ * has those from the bound requests. A request carries at most batchSize values.
  *
  * The rules are options (IBoundCompositeOptions) so that what they prevent can be measured with them off.
  *
@@ -190,6 +200,7 @@ export class BoundCompositeCoordinator {
     noSeed: 0,
     trickling: 0,
     tooMany: 0,
+    switchedWhole: 0,
     requests: 0,
     valuesSent: 0,
     baseTuples: 0,
@@ -394,7 +405,7 @@ export class BoundCompositeCoordinator {
   public addTarget(
     variable: RDF.Variable,
     send: (values: RDF.Term[]) => Promise<number | void>,
-    options: { label?: string; sendWhole?: () => Promise<number | void> } = {},
+    options: { label?: string; sendWhole?: (answered: ReadonlySet<string>) => Promise<number | void> } = {},
   ): boolean {
     const label = options.label ?? '';
     const known = this.values.get(variable.value)?.size ?? 0;
@@ -425,6 +436,7 @@ export class BoundCompositeCoordinator {
       pending: new Map(),
       inFlight: false,
       failed: false,
+      wholeInFlight: false,
     };
     for (const [ key, term ] of this.values.get(variable.value) ?? []) {
       target.pending.set(key, term);
@@ -478,7 +490,23 @@ export class BoundCompositeCoordinator {
   }
 
   private flush(target: IBoundTarget): void {
-    if (target.inFlight || target.failed || target.pending.size === 0) {
+    if (target.inFlight || target.failed) {
+      return;
+    }
+    // Checked only between requests, so that every value sent so far has been answered when the block is
+    // requested whole, and the whole request can leave all of them out
+    const known = this.values.get(target.variable.value)?.size ?? 0;
+    if (known > this.maxKnownValues) {
+      target.failed = true;
+      target.pending.clear();
+      this.statistics.switchedWhole++;
+      this.trace({ e: 'switch', pod: target.label, v: target.variable.value, known, answered: target.sent.size });
+      this.requestWhole(target).catch(() => {
+        // RequestWhole handles its own failure
+      });
+      return;
+    }
+    if (target.pending.size === 0) {
       return;
     }
     const batch: RDF.Term[] = [];
@@ -529,14 +557,32 @@ export class BoundCompositeCoordinator {
     }
     target.failed = true;
     target.pending.clear();
+    // The values of the failed request got no answer: the whole request must give theirs
+    for (const term of batch) {
+      target.sent.delete(boundValueKey(term));
+    }
     this.statistics.fallbacks++;
     this.trace({ e: 'fallback', pod: target.label, v: target.variable.value });
-    if (target.sendWhole) {
-      try {
-        await target.sendWhole();
-      } catch {
-        // The base operators keep the solutions a whole request would have given
-      }
+    await this.requestWhole(target);
+  }
+
+  /**
+   * Requests a target's block whole, without the rows of the values bound requests answered already, keeping
+   * traversal from ending until it is answered.
+   */
+  private async requestWhole(target: IBoundTarget): Promise<void> {
+    if (!target.sendWhole) {
+      return;
+    }
+    target.wholeInFlight = true;
+    this.updateHold();
+    try {
+      await target.sendWhole(new Set(target.sent));
+    } catch {
+      // The base operators keep the solutions a whole request would have given
+    } finally {
+      target.wholeInFlight = false;
+      this.updateHold();
     }
   }
 
@@ -544,7 +590,8 @@ export class BoundCompositeCoordinator {
    * Keeps traversal from ending while a seed is read or a request waits or is underway.
    */
   private updateHold(): void {
-    const busy = this.seedsOpen > 0 || this.targets.some(target => target.inFlight || target.pending.size > 0);
+    const busy = this.seedsOpen > 0 ||
+      this.targets.some(target => target.inFlight || target.wholeInFlight || target.pending.size > 0);
     if (busy && this.hold === undefined) {
       this.hold = new AbortController();
       this.manager.addDereferencingDerivedResource(this.hold);

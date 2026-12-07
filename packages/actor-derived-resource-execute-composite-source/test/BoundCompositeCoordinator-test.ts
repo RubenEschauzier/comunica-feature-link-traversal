@@ -103,7 +103,7 @@ describe('BoundCompositeCoordinator', () => {
     expect(t.sent).toEqual([[ 'http://p/1', 'http://p/2' ]]);
   });
 
-  it('requests targets whole once more values are known than fit in one request, keeping earlier ones', async() => {
+  it('requests targets whole once more values are known than fit in one request, earlier ones as well', async() => {
     const max = BoundCompositeCoordinator.MAX_BATCH;
     BoundCompositeCoordinator.MAX_BATCH = 2;
     try {
@@ -114,17 +114,96 @@ describe('BoundCompositeCoordinator', () => {
       s.push('http://p/2');
       await tick();
       const early = target();
-      expect(coordinator.addTarget(product, early.send)).toBe(true);
+      const whole: string[][] = [];
+      const sendWhole = (answered: ReadonlySet<string>): Promise<number> => {
+        whole.push([ ...answered ]);
+        return Promise.resolve(0);
+      };
+      expect(coordinator.addTarget(product, early.send, { sendWhole })).toBe(true);
       s.push('http://p/3');
       await tick();
       expect(coordinator.addTarget(product, target().send)).toBe(false);
       expect(coordinator.statistics.tooMany).toBe(1);
       early.answer();
       await tick();
-      expect(early.sent).toEqual([[ 'http://p/1', 'http://p/2' ], [ 'http://p/3' ]]);
+      // The early target does not send the third value bound, but asks for the rest whole
+      expect(early.sent).toEqual([[ 'http://p/1', 'http://p/2' ]]);
+      expect(whole).toHaveLength(1);
+      expect(coordinator.statistics.switchedWhole).toBe(1);
     } finally {
       BoundCompositeCoordinator.MAX_BATCH = max;
     }
+  });
+
+  it('switches a bound target to whole once its seed outgrows maxKnownValues, after the request underway', async() => {
+    const m = manager();
+    const coordinator = new BoundCompositeCoordinator(m, { maxKnownValues: 3, batchSize: 2 });
+    const s = seed();
+    drain(coordinator.tapSeed(s.stream, [ product ]).stream);
+    const t = target();
+    const answered: string[][] = [];
+    let answerWhole: () => void = () => {
+      throw new Error('no whole request');
+    };
+    const sendWhole = (keys: ReadonlySet<string>): Promise<number> => {
+      answered.push([ ...keys ]);
+      return new Promise<number>((resolve) => {
+        answerWhole = () => resolve(7);
+      });
+    };
+    // The target is found when only one value of a large seed is known: bound
+    expect(coordinator.addTarget(product, t.send, { sendWhole })).toBe(true);
+    s.push('http://p/1');
+    await tick();
+    expect(t.sent).toEqual([[ 'http://p/1' ]]);
+    // The rest of the seed comes in while that request is underway
+    for (const value of [ 'http://p/2', 'http://p/3', 'http://p/4', 'http://p/5' ]) {
+      s.push(value);
+    }
+    await tick();
+    expect(answered).toEqual([]);
+    t.answer();
+    await tick();
+    // No further bound request; one whole request, leaving out the value already answered
+    expect(t.sent).toEqual([[ 'http://p/1' ]]);
+    expect(answered).toHaveLength(1);
+    expect(answered[0]).toHaveLength(1);
+    expect(answered[0][0]).toContain('http://p/1');
+    expect(coordinator.statistics).toMatchObject({ switchedWhole: 1, requests: 1, fallbacks: 0 });
+    // Later values send nothing more
+    s.push('http://p/6');
+    s.end();
+    await tick();
+    expect(t.sent).toHaveLength(1);
+    expect(answered).toHaveLength(1);
+    // Traversal is kept from ending until the whole request is answered
+    expect(m.held).toBe(1);
+    answerWhole();
+    await tick();
+    await tick();
+    expect(m.held).toBe(0);
+  });
+
+  it('does not switch with a maxKnownValues above the seed', async() => {
+    const coordinator = new BoundCompositeCoordinator(manager(), { maxKnownValues: 100, batchSize: 2 });
+    const s = seed();
+    drain(coordinator.tapSeed(s.stream, [ product ]).stream);
+    const t = target();
+    let whole = 0;
+    expect(coordinator.addTarget(product, t.send, { sendWhole: () => Promise.resolve(whole++) })).toBe(true);
+    s.push('http://p/1');
+    await tick();
+    for (const value of [ 'http://p/2', 'http://p/3', 'http://p/4' ]) {
+      s.push(value);
+    }
+    await tick();
+    t.answer();
+    await tick();
+    t.answer();
+    await tick();
+    expect(t.sent).toEqual([[ 'http://p/1' ], [ 'http://p/2', 'http://p/3' ], [ 'http://p/4' ]]);
+    expect(whole).toBe(0);
+    expect(coordinator.statistics.switchedWhole).toBe(0);
   });
 
   it('finds the variables around the constants of a join', () => {
@@ -323,6 +402,30 @@ describe('BoundCompositeCoordinator', () => {
     s.end();
     await tick();
     expect(m.held).toBe(0);
+  });
+
+  it('leaves out of the fallback whole request only the values bound requests answered', async() => {
+    const coordinator = new BoundCompositeCoordinator(manager());
+    const s = seed();
+    drain(coordinator.tapSeed(s.stream, [ product ]).stream);
+    let call = 0;
+    const send = (): Promise<number> => call++ === 0 ? Promise.resolve(1) : Promise.reject(new Error('endpoint down'));
+    const answered: string[][] = [];
+    const sendWhole = (keys: ReadonlySet<string>): Promise<number> => {
+      answered.push([ ...keys ]);
+      return Promise.resolve(0);
+    };
+    expect(coordinator.addTarget(product, send, { sendWhole })).toBe(true);
+    s.push('http://p/1');
+    await tick();
+    s.push('http://p/2');
+    await tick();
+    await tick();
+    await tick();
+    expect(coordinator.statistics.fallbacks).toBe(1);
+    expect(answered).toHaveLength(1);
+    expect(answered[0]).toHaveLength(1);
+    expect(answered[0][0]).toContain('http://p/1');
   });
 });
 

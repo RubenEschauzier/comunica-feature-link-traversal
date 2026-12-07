@@ -1,4 +1,6 @@
+import { boundValueKey } from '@comunica/actor-rdf-join-inner-multi-stems';
 import { ActionContext, Bus } from '@comunica/core';
+import { BindingsFactory } from '@comunica/utils-bindings-factory';
 import { ArrayIterator } from 'asynciterator';
 import { DataFactory } from 'rdf-data-factory';
 import { ActorDerivedResourceExecuteCompositeSource } from '../lib/ActorDerivedResourceExecuteCompositeSource';
@@ -107,6 +109,55 @@ describe('ActorDerivedResourceExecuteCompositeSource', () => {
     it('sends every value of a variable that is not an anchor', async() => {
       await send([ DF.variable('offer') ], [ ownProduct, foreignProduct ]);
       await expect(sentValues()).resolves.toEqual([ ownProduct.value, foreignProduct.value ]);
+    });
+  });
+
+  describe('requesting a target whole', () => {
+    const product = DF.variable('product');
+    const offer = DF.variable('offer');
+    const BF = new BindingsFactory(DF);
+    const rows = [ 1, 2, 3 ].map(i => BF.bindings([
+      [ product, DF.literal(`v${i}`) ],
+      [ offer, DF.namedNode(`http://shop/producer1/offers#O${i}`) ],
+    ]));
+    let actor: any;
+    let added: any[];
+    let addCompositeSource: jest.Mock;
+
+    function sendWhole(skip?: any): Promise<number> {
+      const block = {
+        operations: [],
+        anchorTerms: [ offer ],
+        resource: {
+          baseUrl: 'http://shop/producer1/',
+          querySource: { queryBindings: () => new ArrayIterator(rows, { autoStart: false }) },
+        },
+      };
+      return actor.sendWhole(block, { addCompositeSource }, new ActionContext(), {}, undefined, skip);
+    }
+
+    beforeEach(() => {
+      actor = new ActorDerivedResourceExecuteCompositeSource({ name: 'actor', bus });
+      jest.spyOn(actor, 'blockQuery').mockReturnValue({});
+      added = [];
+      addCompositeSource = jest.fn((operations, stream, metadata) => {
+        stream.toArray().then((bindings: any[]) => added.push({ bindings, metadata }));
+        return true;
+      });
+    });
+
+    it('gives the join every row when nothing was answered bound', async() => {
+      await expect(sendWhole()).resolves.toBe(3);
+      expect(added[0].bindings).toHaveLength(3);
+      expect(added[0].metadata.boundValues).toBeUndefined();
+    });
+
+    it('leaves out the rows of values that bound requests answered already', async() => {
+      const answered = new Set([ boundValueKey(DF.literal('v1')), boundValueKey(DF.literal('v3')) ]);
+      await expect(sendWhole({ variable: product, answered })).resolves.toBe(1);
+      expect(added[0].bindings.map((binding: any) => binding.get(product).value)).toEqual([ 'v2' ]);
+      // The answer is a whole composite for the join: not tied to bound values
+      expect(added[0].metadata.boundValues).toBeUndefined();
     });
   });
 });

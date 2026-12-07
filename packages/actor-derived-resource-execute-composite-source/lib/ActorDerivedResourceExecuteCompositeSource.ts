@@ -29,7 +29,7 @@ import { ExtendedBlockSplit } from './ExtendedBlockSplit';
 import { FilterPushdown } from './FilterPushdown';
 import type { IAggregatedStore, ILinkTraversalManager } from '@comunica/types-link-traversal';
 import { Algebra, AlgebraFactory } from '@comunica/utils-algebra';
-import { isDomainDelimited, isWithinDomain } from '@comunica/actor-rdf-join-inner-multi-stems';
+import { boundValueKey, isDomainDelimited, isWithinDomain } from '@comunica/actor-rdf-join-inner-multi-stems';
 import type * as RDF from '@rdfjs/types';
 import { DataFactory } from 'rdf-data-factory';
 
@@ -138,8 +138,8 @@ export class ActorDerivedResourceExecuteCompositeSource extends ActorDerivedReso
           const target = role.target;
           const send = (values: RDF.Term[]): Promise<number> =>
             this.sendBound(block, target, values, adaptiveJoinController, context, store, skolemId);
-          const sendWhole = (): Promise<number> =>
-            this.sendWhole(block, adaptiveJoinController, context, store, skolemId);
+          const sendWhole = (answered: ReadonlySet<string>): Promise<number> =>
+            this.sendWhole(block, adaptiveJoinController, context, store, skolemId, { variable: target, answered });
           const taken = coordinator.addTarget(target, send, { label: domain, sendWhole });
           if (process.env.DERIVED_BOUND_DEBUG === '1') {
             process.stderr.write(`[bound] ${domain} target ${taken ? 'bound' : 'whole'} ${JSON.stringify(coordinator.statistics)}\n`);
@@ -498,9 +498,11 @@ export class ActorDerivedResourceExecuteCompositeSource extends ActorDerivedReso
   }
 
   /**
-   * Requests a target's block whole, after its bound requests failed, and hands the answer to the join like any
-   * composite answer. It is not accepted for the store-level drop, as that is decided when the pod's resources
-   * are executed. Resolves with the number of rows once the answer has been read in full.
+   * Requests a target's block whole, after its bound requests failed or too many seed values became known, and hands
+   * the answer to the join like any composite answer, without the rows whose value of the bound variable bound
+   * requests answered already (skip): the join has those rows from them. It is not accepted for the store-level
+   * drop, as that is decided when the pod's resources are executed. Resolves with the number of rows once the answer
+   * has been read in full.
    */
   protected sendWhole(
     block: ICompositeExecutionBlock,
@@ -510,10 +512,18 @@ export class ActorDerivedResourceExecuteCompositeSource extends ActorDerivedReso
     context: IActionContext,
     store: IAggregatedStore,
     skolemId: string | undefined,
+    skip?: { variable: RDF.Variable; answered: ReadonlySet<string> },
   ): Promise<number> {
     const answers = block.resource.querySource.queryBindings(this.blockQuery(block, context), context);
     let rows = 0;
-    const stream = this.withinDomain(block, this.scopeBlankNodes(answers, block.resource.baseUrl, store, skolemId))
+    let scoped = this.withinDomain(block, this.scopeBlankNodes(answers, block.resource.baseUrl, store, skolemId));
+    if (skip !== undefined && skip.answered.size > 0) {
+      scoped = scoped.filter((binding) => {
+        const term = binding.get(skip.variable);
+        return term === undefined || !skip.answered.has(boundValueKey(term));
+      });
+    }
+    const stream = scoped
       .map((binding) => {
         rows++;
         return binding;

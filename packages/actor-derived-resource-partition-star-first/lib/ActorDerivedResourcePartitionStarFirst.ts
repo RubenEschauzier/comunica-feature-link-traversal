@@ -72,15 +72,17 @@ export class ActorDerivedResourcePartitionStarFirst extends ActorDerivedResource
         block = reduced;
       }
 
-      for (const operation of block.operations) {
-        claimed.add(operation);
+      for (const part of await this.connectedParts(action, block)) {
+        for (const operation of part.operations) {
+          claimed.add(operation);
+        }
+        blocks.push({
+          type: 'composite',
+          operations: part.operations,
+          resource: part.resource,
+          anchorTerms: part.anchorTerms,
+        });
       }
-      blocks.push({
-        type: 'composite',
-        operations: block.operations,
-        resource: block.resource,
-        anchorTerms: block.anchorTerms,
-      });
     }
     if (this.extendBlocks) {
       return await this.extendCompositeBlocks(action, blocks, claimed);
@@ -173,6 +175,73 @@ export class ActorDerivedResourcePartitionStarFirst extends ActorDerivedResource
       }
     }
     return [ ...blocks.values() ];
+  }
+
+  /**
+   * The candidate split into parts whose operations are connected through shared variables. Operations linked
+   * only by a constant, or not at all, form a cross product: the join, which builds its components from shared
+   * variables, would refuse such a block whenever its parts fall into different components, and a resource would
+   * answer it with every combination of their rows. Each part of two or more operations is matched against the
+   * resources once more, as the resource may answer the part with a different candidate; a part of one operation
+   * is left to the blocks of single operations.
+   */
+  protected async connectedParts(
+    action: IActionDerivedResourcePartition,
+    candidate: ICandidateResource,
+  ): Promise<ICandidateResource[]> {
+    const groups = ActorDerivedResourcePartitionStarFirst.variableComponents(candidate.operations);
+    if (groups.length < 2) {
+      return [ candidate ];
+    }
+    const parts: ICandidateResource[] = [];
+    for (const group of groups) {
+      const reduced = await this.retryReducedOperation(action, group);
+      if (reduced) {
+        parts.push(...await this.connectedParts(action, reduced));
+      }
+    }
+    return parts;
+  }
+
+  /**
+   * The operations grouped into the components their shared variables connect, in their order.
+   */
+  public static variableComponents(operations: Algebra.Operation[]): Algebra.Operation[][] {
+    const variables = operations.map((operation) => {
+      const names = new Set<string>();
+      algebraUtils.visitOperation(operation, {
+        [Algebra.Types.PATTERN]: { visitor: (pattern) => {
+          for (const term of [ pattern.subject, pattern.predicate, pattern.object, pattern.graph ]) {
+            if (term.termType === 'Variable') {
+              names.add(term.value);
+            }
+          }
+        } },
+        [Algebra.Types.PATH]: { visitor: (path) => {
+          for (const term of [ path.subject, path.object, path.graph ]) {
+            if (term.termType === 'Variable') {
+              names.add(term.value);
+            }
+          }
+        } },
+      });
+      return names;
+    });
+    const component = operations.map((_, index) => index);
+    const find = (index: number): number => component[index] === index ? index : (component[index] = find(component[index]));
+    for (let left = 0; left < operations.length; left++) {
+      for (let right = left + 1; right < operations.length; right++) {
+        if ([ ...variables[left] ].some(name => variables[right].has(name))) {
+          component[find(right)] = find(left);
+        }
+      }
+    }
+    const groups = new Map<number, Algebra.Operation[]>();
+    for (const [ index, operation ] of operations.entries()) {
+      const root = find(index);
+      groups.set(root, [ ...groups.get(root) ?? [], operation ]);
+    }
+    return [ ...groups.values() ];
   }
 
   /**

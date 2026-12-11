@@ -41,6 +41,7 @@
     "build:components": "componentsjs-generator"
   },
   "dependencies": {
+    "@comunica/bus-derived-resource-execute": "^0.8.0",
     "@comunica/bus-extract-links": "^0.8.0",
     "@comunica/bus-query-source-dereference-link": "^5.0.3",
     "@comunica/context-entries": "^5.0.3",
@@ -51,6 +52,7 @@
     "@comunica/utils-algebra": "^5.0.3",
     "@rdfjs/types": "*",
     "asynciterator": "^3.10.0",
+    "rdf-data-factory": "^2.0.2",
     "readable-stream": "^4.7.0"
   }
 }

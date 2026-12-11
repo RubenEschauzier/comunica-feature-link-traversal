@@ -36,6 +36,7 @@
     "lib/**/*.js.map"
   ],
   "dependencies": {
+    "@comunica/bus-derived-resource-execute": "^0.8.0",
     "@comunica/bus-derived-resource-identify": "^0.8.0",
     "@comunica/bus-query-source-identify-hypermedia": "^5.4.0",
     "@comunica/context-entries": "^5.4.0",

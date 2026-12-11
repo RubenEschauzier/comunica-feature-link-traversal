@@ -2,13 +2,22 @@ import { ActorInitQueryBase, QueryEngineBase } from '@comunica/actor-init-query'
 import { ActorExtractLinks, IActionExtractLinks, IActorExtractLinksOutput, IActorExtractLinksArgs, IExtractPattern } from '@comunica/bus-extract-links';
 import { KeysInitQuery, KeysQueryOperation, KeysQuerySourceIdentify, KeysStatistics } from '@comunica/context-entries';
 import { KeysQuerySourceIdentifyLinkTraversal, KeysRdfJoin, KeysRdfResolveHypermediaLinks } from '@comunica/context-entries-link-traversal';
-import { TestResult, IActorTest, passTestVoid, failTest, IActorArgs } from '@comunica/core';
+import { TestResult, IActorTest, passTestVoid, failTest, IActorArgs, ActionContextKey } from '@comunica/core';
 import { IActionContext, ILink, IQuerySource } from '@comunica/types';
 import type * as RDF from '@rdfjs/types';
 import { FragmentSelectorShape } from '@comunica/types';
 import { MediatorDerivedResourceIdentify } from '@comunica/bus-derived-resource-identify';
-import { CompositeResponseGate, MediatorDerivedResourceExecute } from '@comunica/bus-derived-resource-execute';
+import {
+  claimingBlocks,
+  CompositeResponseGate,
+  KnownSourceClaims,
+  MediatorDerivedResourceExecute,
+  operationPatterns,
+  patternClaim,
+} from '@comunica/bus-derived-resource-execute';
+import type { ClaimDecider, IKnownSourceClaims } from '@comunica/bus-derived-resource-execute';
 import { MediatorDerivedResourcePartition } from '@comunica/bus-derived-resource-partition';
+import type { ICompositeExecutionBlock } from '@comunica/bus-derived-resource-partition';
 import { Algebra } from '@comunica/utils-algebra';
 import { DataFactory } from 'rdf-data-factory';
 import type { IDiscoveredResources, MediatorDerivedResourceDiscover } from '@comunica/bus-derived-resource-discover';
@@ -24,6 +33,30 @@ import { Readable } from 'readable-stream';
 const claimedResources = new WeakMap<IDynamicFilter, Set<string>>();
 
 /**
+ * The queries whose known sources have been delegated to already (see delegateToKnownSources), keyed like
+ * claimedResources.
+ */
+const delegatedQueries = new WeakSet<IDynamicFilter>();
+
+/**
+ * The interface type a known SPARQL endpoint is taken up with, as a pod linking it would declare it.
+ */
+const SPARQL_ENDPOINT = 'http://rdfs.org/ns/void#sparqlEndpoint';
+
+/**
+ * Context entries of known-endpoint delegation.
+ */
+export const KeysKnownSourceDelegation = {
+  /**
+   * The urls of the known sources to delegate composite blocks to, when not all of them: only these are
+   * taken up (see delegateToKnownSources). Absent, every known source with one declared namespace is.
+   */
+  delegatedKnownSources: new ActionContextKey<string[]>(
+    '@comunica/actor-extract-links-solid-derived-resources:delegatedKnownSources',
+  ),
+};
+
+/**
  * A comunica Solid Derived Resources Extract Links Actor.
  *
  * Takes up the resources with query capability a document links to, which are found on the
@@ -36,6 +69,8 @@ export class ActorExtractLinksSolidDerivedResources extends ActorExtractLinks {
   public readonly mediatorDerivedResourceExecute: MediatorDerivedResourceExecute;
   public readonly mediatorDerivedResourcePartition: MediatorDerivedResourcePartition;
   public readonly holdPodLinks: boolean;
+  public readonly delegateToKnownSources: boolean;
+  public readonly claimKnownSources: boolean;
   public readonly queryEngine: QueryEngineBase;
 
   public constructor(args: IActorExtractLinksSolidDerivedResourcesArgs) {
@@ -45,6 +80,8 @@ export class ActorExtractLinksSolidDerivedResources extends ActorExtractLinks {
     this.mediatorDerivedResourceExecute = args.mediatorDerivedResourceExecute;
     this.mediatorDerivedResourcePartition = args.mediatorDerivedResourcePartition;
     this.holdPodLinks = args.holdPodLinks;
+    this.delegateToKnownSources = args.delegateToKnownSources ?? false;
+    this.claimKnownSources = args.claimKnownSources ?? false;
 
     this.queryEngine = new QueryEngineBase(args.actorInitQuery);
   }
@@ -97,6 +134,12 @@ export class ActorExtractLinksSolidDerivedResources extends ActorExtractLinks {
 
     let context = action.context;
     const dynamicLinkFilter = context.getSafe(KeysRdfResolveHypermediaLinks.dynamicFilter);
+    // The known sources are there from the start, so they are taken up at the first links of the query,
+    // which the answers of the known sources themselves can be
+    if (this.delegateToKnownSources && !delegatedQueries.has(dynamicLinkFilter)) {
+      delegatedQueries.add(dynamicLinkFilter);
+      this.delegateKnownSources(context);
+    }
     if (this.isInterface(context, action.url)) {
       return { links: [] };
     }
@@ -245,6 +288,136 @@ export class ActorExtractLinksSolidDerivedResources extends ActorExtractLinks {
     releaseHeldLinks();
 
     return links;
+  }
+
+  /**
+   * Delegates composite blocks to the known sources (delegateToKnownSources), in the background: traversal does
+   * not end before they have been executed.
+   */
+  protected delegateKnownSources(context: IActionContext): void {
+    const resources = ActorExtractLinksSolidDerivedResources.knownSourceResources(context);
+    if (resources.length === 0) {
+      return;
+    }
+    const manager = context.get(KeysQuerySourceIdentifyLinkTraversal.linkTraversalManager);
+    const controller = new AbortController();
+    manager?.addDereferencingDerivedResource(controller);
+    const none: ClaimDecider = () => undefined;
+    Promise.allSettled(resources.map((resource) => {
+      const delegated = this.delegateKnownSource(context, resource);
+      if (this.claimKnownSources && manager) {
+        // Registered before anything is awaited, so every pattern asked of the source knows of its claims. A
+        // delegation failing before its composites are sent claims nothing; failing after, it upholds nothing
+        KnownSourceClaims.register(manager, resource.template, {
+          planned: delegated.planned.catch(() => none),
+          confirmed: delegated.confirmed.catch(() => none),
+        });
+      }
+      return delegated.confirmed;
+    }))
+      .finally(() => {
+        // Completing work before traversal has started would make the manager end traversal
+        if (manager?.started) {
+          manager.completeDereferencingDerivedResource(controller);
+        } else {
+          manager?.removeDereferencingDerivedResource(controller);
+        }
+      });
+  }
+
+  /**
+   * Identifies, partitions and executes one known source as a derived resource, with its composite blocks only.
+   *
+   * The query already asks a known source every triple pattern, so its triple pattern blocks are left out. The
+   * known source is partitioned on its own, as a pod is: its blocks only need to be disjoint among themselves.
+   */
+  protected delegateKnownSource(context: IActionContext, resource: IDerivedResourceRaw): IKnownSourceClaims {
+    const queryPatterns = operationPatterns(context.getSafe(KeysInitQuery.query));
+    const decider = (blocks: ICompositeExecutionBlock[]): ClaimDecider =>
+      pattern => patternClaim(blocks, pattern, resource.baseUrl, queryPatterns, context);
+    const blocks = this.knownSourceBlocks(context, resource);
+    // The source is expected to accept every composite sent to it, so a pattern need not wait for their answers
+    const planned = blocks.then(compositeBlocks => decider(claimingBlocks(compositeBlocks)));
+    const confirmed = blocks.then(async(compositeBlocks) => {
+      if (compositeBlocks.length === 0) {
+        return decider([]);
+      }
+      const compositeResponses = new CompositeResponseGate();
+      // The execute actors are done once every composite has been answered and the join has taken it on or not
+      await this.mediatorDerivedResourceExecute.mediate({
+        executionBlocks: compositeBlocks,
+        compositeResponses,
+        context,
+      });
+      return decider(compositeResponses.acceptedBlocks());
+    });
+    return { planned, confirmed };
+  }
+
+  /**
+   * The composite blocks of a known source, identified and partitioned on its own.
+   */
+  protected async knownSourceBlocks(
+    context: IActionContext,
+    resource: IDerivedResourceRaw,
+  ): Promise<ICompositeExecutionBlock[]> {
+    const { derivedResourceIdentified } = await this.mediatorDerivedResourceIdentify.mediate({
+      derivedResourceUnidentified: <IDerivedResourceUnidentified> { ...resource, filter: resource.filter ?? '' },
+      context,
+    });
+    const { resourceExecutionBlocks } = await this.mediatorDerivedResourcePartition.mediate({
+      operation: context.getSafe(KeysInitQuery.query),
+      resources: [ derivedResourceIdentified ],
+      context,
+    });
+    const compositeBlocks = resourceExecutionBlocks
+      .filter((block): block is ICompositeExecutionBlock => block.type === 'composite');
+    if (process.env.KNOWN_SOURCE_TRACE === '1') {
+      process.stderr.write(`[known-delegation] ${JSON.stringify({
+        source: resource.template,
+        namespace: resource.baseUrl,
+        at: Date.now(),
+        blocks: compositeBlocks.map(block => block.operations.length),
+      })}\n`);
+    }
+    return compositeBlocks;
+  }
+
+  /**
+   * The known sources to delegate composite blocks to, as derived resources: every query source given as a SPARQL
+   * endpoint with exactly one namespace declared for it (sourceNamespaces), which is its claim. Only those named
+   * in delegatedKnownSources, when the context has it.
+   *
+   * A source with more than one namespace is left out: a composite resource answers for one domain, and asking it
+   * once per namespace would send it every block as many times.
+   */
+  public static knownSourceResources(context: IActionContext): IDerivedResourceRaw[] {
+    const sources: any[] = context.get(KeysInitQuery.querySourcesUnidentified) ?? [];
+    const declared = context.get(KeysRdfResolveHypermediaLinks.sourceNamespaces) ?? {};
+    const only = context.get(KeysKnownSourceDelegation.delegatedKnownSources);
+    const resources: IDerivedResourceRaw[] = [];
+    const seen = new Set<string>();
+    for (const source of sources) {
+      if (typeof source !== 'object' || source === null || source.type !== 'sparql') {
+        continue;
+      }
+      const url = source.value?.value ?? source.value;
+      const namespaces = typeof url === 'string' ? declared[url] : undefined;
+      if (typeof url !== 'string' || seen.has(url) || namespaces?.length !== 1 ||
+        (only !== undefined && !only.includes(url))) {
+        continue;
+      }
+      seen.add(url);
+      resources.push({
+        baseUrl: namespaces[0],
+        template: url,
+        // Its documents are not traversed anyway (the known sources link queue wrapper)
+        selectors: [],
+        filter: '',
+        interfaceType: SPARQL_ENDPOINT,
+      });
+    }
+    return resources;
   }
 
   /**
@@ -397,6 +570,23 @@ export interface IActorExtractLinksSolidDerivedResourcesArgs
    * @default {true}
    */
   holdPodLinks: boolean;
+  /**
+   * Whether the known sources are delegated composite blocks as well: every query source given as a SPARQL
+   * endpoint with one namespace declared for it (the context entry sourceNamespaces) is taken up as a composite
+   * resource claiming that namespace, at the start of the query. The query still asks it every triple pattern;
+   * the join drops the base tuples its composites answer, as it does for a pod's. The context entry
+   * delegatedKnownSources restricts it to the endpoints it names.
+   * @default {false}
+   */
+  delegateToKnownSources?: boolean;
+  /**
+   * Whether a known source delegated to (delegateToKnownSources) is asked a pattern without what its composites
+   * claim (KnownSourceClaims). The pattern is asked as soon as the composites are known, in the expectation that the
+   * source accepts them all; what a composite turns out not to uphold is asked for once they are answered. The composites then have to
+   * supply the links these solutions held (claimFilter on the composite source actor).
+   * @default {false}
+   */
+  claimKnownSources?: boolean;
 }
 
 export interface IDerivedResourceRaw {

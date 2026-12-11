@@ -6,6 +6,7 @@ import { BindingsFactory } from '@comunica/utils-bindings-factory';
 import type * as RDF from '@rdfjs/types';
 import { ArrayIterator, BufferedIterator } from 'asynciterator';
 import { DataFactory } from 'rdf-data-factory';
+import { KnownSourceClaims } from '../../bus-derived-resource-execute/lib/ClaimFilter';
 import { QuerySourceExtractLinks } from '../lib/QuerySourceExtractLinks';
 
 const DF = new DataFactory();
@@ -186,6 +187,36 @@ describe('QuerySourceExtractLinks', () => {
       const first = AF.createPattern(DF.variable('a'), DF.namedNode('p'), DF.variable('b'));
       const second = AF.createPattern(DF.variable('b'), DF.namedNode('q'), DF.variable('c'));
       expect(QuerySourceExtractLinks.patterns(AF.createJoin([ first, second ]))).toEqual([ first, second ]);
+    });
+  });
+
+  describe('claims of delegated composites', () => {
+    const claimPattern = AF.createPattern(DF.variable('review'), DF.namedNode('http://ex.org/reviewFor'),
+      DF.variable('product'));
+    const claim = { domain: 'http://ex.org/', positions: <const> [ 'subject' ] };
+    const asked = (): any[] => (<any> inner.queryBindings).mock.calls.map((call: any[]) => call[0]);
+
+    async function answers(confirmed: any): Promise<number> {
+      const tracker = manager();
+      KnownSourceClaims.register(tracker, URL, {
+        planned: Promise.resolve(() => ({ ...claim, positions: [ 'subject' ]})),
+        confirmed: Promise.resolve(confirmed),
+      });
+      const source = new QuerySourceExtractLinks(inner, URL, linkMediator([]), tracker, DF);
+      return (await source.queryBindings(claimPattern, context).toArray()).length;
+    }
+
+    it('asks only the unclaimed solutions if the claim holds', async() => {
+      await expect(answers(() => ({ ...claim, positions: [ 'subject' ]}))).resolves.toBe(2);
+      expect(asked()).toHaveLength(1);
+      expect(asked()[0]).toMatchObject({ type: 'filter', input: claimPattern, expression: { operator: '!' }});
+    });
+
+    it('asks the claimed solutions as well if the composites are not accepted', async() => {
+      await expect(answers(() => undefined)).resolves.toBe(4);
+      expect(asked()).toHaveLength(2);
+      expect(asked()[0]).toMatchObject({ type: 'filter', expression: { operator: '!' }});
+      expect(asked()[1]).toMatchObject({ type: 'filter', input: claimPattern, expression: { operator: '||' }});
     });
   });
 });

@@ -1,3 +1,5 @@
+import { QuerySourceExtractLinks } from '@comunica/actor-query-source-dereference-link-extract-links';
+import type { MediatorExtractLinks } from '@comunica/bus-extract-links';
 import { ActorDerivedResourceExecute, IActionDerivedResourceExecute, IActorDerivedResourceExecuteOutput, IActorDerivedResourceExecuteArgs } from '@comunica/bus-derived-resource-execute';
 import { ICompositeExecutionBlock } from '@comunica/bus-derived-resource-partition';
 import { skolemizeTerm } from '@comunica/actor-optimize-query-operation-query-source-skolemize';
@@ -16,6 +18,7 @@ import type {
   ComunicaDataFactory,
   FragmentSelectorShape,
   IActionContext,
+  IQueryBindingsOptions,
   MetadataBindings,
 } from '@comunica/types';
 import { BindingsFactory } from '@comunica/utils-bindings-factory';
@@ -48,6 +51,8 @@ export class ActorDerivedResourceExecuteCompositeSource extends ActorDerivedReso
   public readonly boundCompositeBindTrickling: boolean;
   public readonly boundCompositeMaxKnownValues: number;
   public readonly boundCompositeBatchSize: number;
+  public readonly claimFilter: boolean;
+  public readonly mediatorExtractLinks?: MediatorExtractLinks;
 
   public constructor(args: IActorDerivedResourceExecuteCompositeSourceArgs) {
     super(args);
@@ -62,6 +67,49 @@ export class ActorDerivedResourceExecuteCompositeSource extends ActorDerivedReso
     this.boundCompositeBindTrickling = args.boundCompositeBindTrickling ?? false;
     this.boundCompositeMaxKnownValues = args.boundCompositeMaxKnownValues ?? BoundCompositeCoordinator.MAX_BATCH;
     this.boundCompositeBatchSize = args.boundCompositeBatchSize ?? BoundCompositeCoordinator.MAX_BATCH;
+    this.claimFilter = args.claimFilter ?? false;
+    this.mediatorExtractLinks = args.mediatorExtractLinks;
+    if (this.claimFilter && !this.mediatorExtractLinks) {
+      throw new Error(`${this.name}: claimFilter needs mediatorExtractLinks`);
+    }
+  }
+
+  /**
+   * The answers of a block's resource to an operation. With claimFilter, links are extracted from them as from the
+   * answers of a known source (QuerySourceExtractLinks): the requests for the patterns of the block leave out what
+   * the composite claims, and with it the links those solutions held.
+   */
+  protected answersOf(
+    block: ICompositeExecutionBlock,
+    operation: Algebra.Operation,
+    context: IActionContext,
+    options?: IQueryBindingsOptions,
+  ): BindingsStream {
+    const source = block.resource.querySource;
+    const manager = context.get(KeysQuerySourceIdentifyLinkTraversal.linkTraversalManager);
+    if (!this.claimFilter || !this.mediatorExtractLinks || !manager) {
+      return source.queryBindings(operation, context, options);
+    }
+    return new QuerySourceExtractLinks(source, block.resource.iri, this.mediatorExtractLinks, manager, this.dataFactory,
+      false).queryBindings(operation, context, options);
+  }
+
+  /**
+   * Ends the answers of a block the join did not take on. Traversal waits for the links of answers whose links are
+   * extracted (answersOf) until they end, and answers nobody reads never do. Without claimFilter they are left as
+   * they were, unread.
+   */
+  protected discardAnswers(block: ICompositeExecutionBlock, answers: BindingsStream[]): void {
+    if (!this.claimFilter) {
+      return;
+    }
+    if (process.env.CLAIM_FILTER_TRACE === '1') {
+      process.stderr.write(`[claim-filter] ${JSON.stringify({ rejected: block.resource.baseUrl,
+        operations: block.operations.length, at: Date.now() })}\n`);
+    }
+    for (const stream of answers) {
+      stream.destroy();
+    }
   }
 
   public async test(action: IActionDerivedResourceExecute): Promise<TestResult<IActorTest>> {
@@ -161,8 +209,7 @@ export class ActorDerivedResourceExecuteCompositeSource extends ActorDerivedReso
         return;
       }
 
-      const answers = block.resource.querySource.queryBindings(
-        this.blockQuery(block, context),
+      const answers = this.answersOf(block, this.blockQuery(block, context),
         context,
       );
       const responded = answers.getProperty<Promise<void>>('responded');
@@ -196,6 +243,7 @@ export class ActorDerivedResourceExecuteCompositeSource extends ActorDerivedReso
       } else {
         // The join never reads it, so it ends nothing
         releaseSeed?.();
+        this.discardAnswers(block, [ answers ]);
       }
 
       // TODO: Think about how reachability works when we aggregate over data.
@@ -246,11 +294,12 @@ export class ActorDerivedResourceExecuteCompositeSource extends ActorDerivedReso
 
     const responses: Promise<void>[] = [];
     const releases: (() => void)[] = [];
+    const requests: BindingsStream[] = [];
     const request = (requested: ICompositeExecutionBlock, operation?: Algebra.Operation): BindingsStream => {
-      const answers = block.resource.querySource.queryBindings(
-        this.blockQuery(requested, context, operation),
+      const answers = this.answersOf(block, this.blockQuery(requested, context, operation),
         context,
       );
+      requests.push(answers);
       const responded = answers.getProperty<Promise<void>>('responded');
       if (responded) {
         action.compositeResponses?.add(responded);
@@ -321,6 +370,8 @@ export class ActorDerivedResourceExecuteCompositeSource extends ActorDerivedReso
       for (const release of releases) {
         release();
       }
+      // The halves are clones, so destroying them leaves the answers they were cloned from unread
+      this.discardAnswers(block, requests);
     }
   }
 
@@ -462,8 +513,7 @@ export class ActorDerivedResourceExecuteCompositeSource extends ActorDerivedReso
       }
     }
     const bindings = values.map(value => this.bindingsFactory.bindings([[ variable, value ]]));
-    const answers = block.resource.querySource.queryBindings(
-      this.blockQuery(block, context),
+    const answers = this.answersOf(block, this.blockQuery(block, context),
       context,
       { joinBindings: {
         bindings: <BindingsStream> <unknown> new ArrayIterator(bindings, { autoStart: false }),
@@ -514,7 +564,7 @@ export class ActorDerivedResourceExecuteCompositeSource extends ActorDerivedReso
     skolemId: string | undefined,
     skip?: { variable: RDF.Variable; answered: ReadonlySet<string> },
   ): Promise<number> {
-    const answers = block.resource.querySource.queryBindings(this.blockQuery(block, context), context);
+    const answers = this.answersOf(block, this.blockQuery(block, context), context);
     let rows = 0;
     let scoped = this.withinDomain(block, this.scopeBlankNodes(answers, block.resource.baseUrl, store, skolemId));
     if (skip !== undefined && skip.answered.size > 0) {
@@ -670,4 +720,16 @@ export interface IActorDerivedResourceExecuteCompositeSourceArgs extends IActorD
    * @default {500}
    */
   boundCompositeBatchSize?: number;
+  /**
+   * Whether links are extracted from the answers of composites, as they are from the answers of a known source. Needed
+   * when the requests for the patterns of a block leave out what the composite claims (claimFilter on the triple
+   * pattern actor, claimKnownSources on the solid derived resources actor), as the links those solutions held then
+   * come from the composite only.
+   * @default {false}
+   */
+  claimFilter?: boolean;
+  /**
+   * The extract links mediator, needed with claimFilter.
+   */
+  mediatorExtractLinks?: MediatorExtractLinks;
 }

@@ -1,3 +1,5 @@
+import type { IPatternClaim } from '@comunica/bus-derived-resource-execute';
+import { unclaimedSparqlExpression } from '@comunica/bus-derived-resource-execute';
 import type { IBatchQuerySource } from '@comunica/bus-derived-resource-identify';
 import { KeysInitQuery } from '@comunica/context-entries';
 import type {
@@ -70,12 +72,16 @@ export class QuerySourceSparqlEndpoint implements IBatchQuerySource {
     );
   }
 
-  public queryQuadsBatch(patterns: Algebra.Pattern[], context: IActionContext): AsyncIterator<RDF.Quad> {
-    if (patterns.length === 1) {
+  public queryQuadsBatch(
+    patterns: Algebra.Pattern[],
+    context: IActionContext,
+    claims?: (IPatternClaim | undefined)[],
+  ): AsyncIterator<RDF.Quad> {
+    if (patterns.length === 1 && !claims?.[0]) {
       return this.queryQuads(patterns[0], context);
     }
     const inDefaultGraph = patterns.map(pattern => this.inDefaultGraph(pattern));
-    const query = QuerySourceSparqlEndpoint.unionConstructQuery(inDefaultGraph);
+    const query = QuerySourceSparqlEndpoint.unionConstructQuery(inDefaultGraph, claims);
     if (query === undefined) {
       // A pattern this does not write is rare enough to ask each pattern on its own
       return new UnionIterator(patterns.map(pattern => this.queryQuads(pattern, context)), { autoStart: false });
@@ -135,17 +141,32 @@ export class QuerySourceSparqlEndpoint implements IBatchQuerySource {
    * branch: a row of a branch only binds the variables of that branch, so it only fills in the
    * pattern's own triple of the template, as a triple with an unbound variable is left out. With
    * shared names, a row of `?s ex:p ?o` would also fill in `?s ex:q ?o`.
+   *
+   * A pattern with a claim gets a FILTER in its branch that leaves out the quads the claim covers.
    */
-  public static unionConstructQuery(patterns: Algebra.Pattern[]): string | undefined {
+  public static unionConstructQuery(
+    patterns: Algebra.Pattern[],
+    claims?: (IPatternClaim | undefined)[],
+  ): string | undefined {
     if (patterns.length === 0) {
       return undefined;
     }
-    const triples = patterns.map((pattern, index) =>
-      QuerySourceSparqlEndpoint.tripleString(pattern, new Map(), `b${index}v`));
-    if (triples.includes(undefined)) {
-      return undefined;
+    const branches: string[] = [];
+    const triples: string[] = [];
+    for (const [ index, pattern ] of patterns.entries()) {
+      const names = new Map<string, string>();
+      const prefix = `b${index}v`;
+      const triple = QuerySourceSparqlEndpoint.tripleString(pattern, names, prefix);
+      if (triple === undefined) {
+        return undefined;
+      }
+      triples.push(triple);
+      const claim = claims?.[index];
+      const filter = claim === undefined ? '' : ` FILTER(${unclaimedSparqlExpression(claim, position =>
+        QuerySourceSparqlEndpoint.termString(pattern[position], names, prefix)!)})`;
+      branches.push(`{ ${triple}${filter} }`);
     }
-    return `CONSTRUCT { ${triples.join(' ')} } WHERE { ${triples.map(triple => `{ ${triple} }`).join(' UNION ')} }`;
+    return `CONSTRUCT { ${triples.join(' ')} } WHERE { ${branches.join(' UNION ')} }`;
   }
 
   /**

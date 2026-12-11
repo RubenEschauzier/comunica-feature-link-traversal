@@ -37,9 +37,11 @@
   ],
   "dependencies": {
     "@comunica/actor-optimize-query-operation-query-source-skolemize": "^5.1.3",
+    "@comunica/actor-query-source-dereference-link-extract-links": "^0.8.0",
     "@comunica/actor-rdf-join-inner-multi-stems": "^5.1.3",
     "@comunica/bus-derived-resource-execute": "^0.8.0",
     "@comunica/bus-derived-resource-partition": "^0.8.0",
+    "@comunica/bus-extract-links": "^0.8.0",
     "@comunica/context-entries": "^5.1.3",
     "@comunica/context-entries-link-traversal": "^0.8.0",
     "@comunica/core": "^5.1.3",

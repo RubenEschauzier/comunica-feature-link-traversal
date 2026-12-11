@@ -1,24 +1,31 @@
 import type { IDerivedResource, IDerivedResourceCoefficients } from '@comunica/actor-extract-links-solid-derived-resources';
 import type { IActionDerivedResourceExecute, IActorDerivedResourceExecuteOutput, IActorDerivedResourceExecuteArgs } from '@comunica/bus-derived-resource-execute';
-import { ActorDerivedResourceExecute } from '@comunica/bus-derived-resource-execute';
-import type { IBatchQuerySource } from '@comunica/bus-derived-resource-identify';
+import {
+  ActorDerivedResourceExecute,
+  claimHolds,
+  claimingBlocks,
+  complementOf,
+  isClaimed,
+  patternClaim,
+  patternTermsKey,
+} from '@comunica/bus-derived-resource-execute';
 import type { ICompositeExecutionBlock } from '@comunica/bus-derived-resource-partition';
+import type { IPatternClaim } from '@comunica/bus-derived-resource-execute';
+import type { IBatchQuerySource } from '@comunica/bus-derived-resource-identify';
 import { isBatchQuerySource } from '@comunica/bus-derived-resource-identify';
 import type { IActorExtractLinksOutput, MediatorExtractLinks } from '@comunica/bus-extract-links';
 import type { IActorRdfMetadataOutput, MediatorRdfMetadata } from '@comunica/bus-rdf-metadata';
 import type { MediatorRdfMetadataExtract } from '@comunica/bus-rdf-metadata-extract';
-import { KeysInitQuery, KeysRdfJoin } from '@comunica/context-entries';
+import { KeysInitQuery } from '@comunica/context-entries';
 import { KeysQuerySourceIdentifyLinkTraversal, KeysRdfResolveHypermediaLinks } from '@comunica/context-entries-link-traversal';
 import type { TestResult, IActorTest } from '@comunica/core';
 import { failTest, passTestVoid } from '@comunica/core';
 import type { ComunicaDataFactory, ILink } from '@comunica/types';
 import type { ILinkTraversalManager } from '@comunica/types-link-traversal';
-import { isDomainDelimited, isWithinDomain } from '@comunica/actor-rdf-join-inner-multi-stems';
 import { Algebra, AlgebraFactory, algebraUtils } from '@comunica/utils-algebra';
 import type * as RDF from '@rdfjs/types';
 import { wrap } from 'asynciterator';
 import { DataFactory } from 'rdf-data-factory';
-import type { QuadTermName } from 'rdf-terms';
 import { filterQuadTermNames, matchPatternComplete, matchPatternMappings } from 'rdf-terms';
 
 const DF = new DataFactory<RDF.BaseQuad>();
@@ -40,6 +47,7 @@ export class ActorDerivedResourceExecuteTriplePattern extends ActorDerivedResour
   public readonly mediatorMetadataExtract: MediatorRdfMetadataExtract;
   protected derivedResourceCoefficients: IDerivedResourceCoefficients;
   public readonly deferCompositeCoveredPatterns: boolean;
+  public readonly claimFilter: boolean;
 
   public constructor(args: IActorDerivedResourceExecuteTriplePatternArgs) {
     super(args);
@@ -48,6 +56,7 @@ export class ActorDerivedResourceExecuteTriplePattern extends ActorDerivedResour
     this.mediatorMetadataExtract = args.mediatorMetadataExtract;
     this.derivedResourceCoefficients = args.derivedResourceCoefficients;
     this.deferCompositeCoveredPatterns = args.deferCompositeCoveredPatterns ?? false;
+    this.claimFilter = args.claimFilter ?? false;
   }
 
   public async test(action: IActionDerivedResourceExecute): Promise<TestResult<IActorTest>> {
@@ -172,10 +181,19 @@ export class ActorDerivedResourceExecuteTriplePattern extends ActorDerivedResour
 
     // Patterns served by the same resource that can batch go out in one request: link extraction then
     // sees all of their data at once, and only what answers a query pattern is imported
-    const runBatch = async(resource: IDerivedResource, patterns: Algebra.Pattern[]): Promise<IActorExtractLinksOutput> => {
+    const runBatch = async(
+      resource: IDerivedResource,
+      patterns: Algebra.Pattern[],
+      claims?: (IPatternClaim | undefined)[],
+      answered = answeredQueryPatterns,
+    ): Promise<IActorExtractLinksOutput> => {
       const source = <IBatchQuerySource> resource.querySource;
+      if (claims && process.env.CLAIM_FILTER_TRACE === '1') {
+        process.stderr.write(`[claim-filter] ${JSON.stringify({ source: resource.iri, at: Date.now(),
+          patterns: patterns.map((pattern, index) => ({ predicate: pattern.predicate.value, claim: claims[index] ?? null })) })}\n`);
+      }
       const rdfMetadataOutput: IActorRdfMetadataOutput = await this.mediatorMetadata.mediate(
-        { context, url: resource.iri, quads: source.queryQuadsBatch(patterns, context) },
+        { context, url: resource.iri, quads: source.queryQuadsBatch(patterns, context, claims) },
       );
       const extractedLinks = this.mediatorExtractLinks.mediate({
         context,
@@ -188,7 +206,7 @@ export class ActorDerivedResourceExecuteTriplePattern extends ActorDerivedResour
         patterns,
         rdfMetadataOutput.data,
         queryPatterns,
-        answeredQueryPatterns,
+        answered,
         queryPattern => this.claimedByAcceptedComposite(action, queryPattern, resource.baseUrl, queryPatterns),
       );
       if (dataToImport) {
@@ -197,9 +215,36 @@ export class ActorDerivedResourceExecuteTriplePattern extends ActorDerivedResour
       return extractedLinks;
     };
 
+    // A batch asked without what the composites sent claim, in the expectation that they are accepted, asks for what
+    // the accepted ones turn out not to uphold once they are answered. Its quads answer query patterns already
+    // answered by the batch, so they are imported on their own account; the import drops what is claimed after all
+    const gate = action.compositeResponses;
+    const upholdClaims = async(
+      resource: IDerivedResource,
+      patterns: Algebra.Pattern[],
+      planned: (IPatternClaim | undefined)[],
+    ): Promise<IActorExtractLinksOutput> => {
+      await gate!.wait();
+      const accepted = gate!.acceptedBlocks();
+      const missing = patterns.map((pattern, index) => {
+        const claim = planned[index];
+        return claim && !claimHolds(claim, this.serverClaim(action, pattern, resource.baseUrl, queryPatterns, accepted)) ?
+          complementOf(claim) :
+          undefined;
+      });
+      const asked = patterns.filter((_, index) => missing[index]);
+      if (asked.length === 0) {
+        return { links: []};
+      }
+      return runBatch(resource, asked, missing.filter(claim => claim !== undefined), new Set());
+    };
+
     // The patterns already asked of each batch resource, so a later batch leaves out what they cover
     const requested = new Map<IDerivedResource, Algebra.Pattern[]>();
-    const runGroup = (entries: (readonly [Algebra.Pattern, IDerivedResource])[]): Promise<IActorExtractLinksOutput>[] => {
+    const runGroup = (
+      entries: (readonly [Algebra.Pattern, IDerivedResource])[],
+      plannedBlocks?: ICompositeExecutionBlock[],
+    ): Promise<IActorExtractLinksOutput>[] => {
       const batches = new Map<IDerivedResource, Algebra.Pattern[]>();
       const single: (readonly [Algebra.Pattern, IDerivedResource])[] = [];
       for (const entry of entries) {
@@ -222,7 +267,13 @@ export class ActorDerivedResourceExecuteTriplePattern extends ActorDerivedResour
         }
         const { maxBatchSize } = <IBatchQuerySource> resource.querySource;
         for (let start = 0; start < patterns.length; start += maxBatchSize) {
-          runs.push(runBatch(resource, patterns.slice(start, start + maxBatchSize)));
+          const slice = patterns.slice(start, start + maxBatchSize);
+          const claims = plannedBlocks &&
+            slice.map(pattern => this.serverClaim(action, pattern, resource.baseUrl, queryPatterns, plannedBlocks));
+          runs.push(runBatch(resource, slice, claims));
+          if (claims?.some(claim => claim !== undefined)) {
+            runs.push(upholdClaims(resource, slice, claims));
+          }
         }
       }
       return runs;
@@ -240,14 +291,23 @@ export class ActorDerivedResourceExecuteTriplePattern extends ActorDerivedResour
       !this.deferCompositeCoveredPatterns ||
       openQueryPatterns.some(queryPattern => matchPatternMappings(queryPattern, pattern, { skipVarMapping: true }));
 
-    const deferred = bestResources.filter(entry => !neededNow(entry));
-    const extractLinksOutput = await Promise.all([
-      ...runGroup(bestResources.filter(entry => neededNow(entry))),
-      ...deferred.length === 0 ? [] : [
-        (action.compositeResponses?.wait() ?? Promise.resolve())
-          .then(() => Promise.all(runGroup(deferred)))
+    // With claimFilter, a pattern of a batch resource whose query patterns all lie in a composite block over the same
+    // resource is asked now without what the composites sent claim (see serverClaim), and what the accepted ones do
+    // not uphold is asked once they are answered (upholdClaims)
+    const claimable = this.claimFilter && gate ? this.claimableEntry(action, queryPatterns) : () => false;
+    const now = bestResources.filter(entry => neededNow(entry) && !claimable(entry));
+    const deferred = bestResources.filter(entry => !neededNow(entry) && !claimable(entry));
+    const claimed = bestResources.filter(entry => claimable(entry));
+    const afterComposites = (entries: (readonly [Algebra.Pattern, IDerivedResource])[]) =>
+      entries.length === 0 ? [] : [
+        (gate?.wait() ?? Promise.resolve())
+          .then(() => Promise.all(runGroup(entries)))
           .then(outputs => ({ links: outputs.flatMap(output => output.links) })),
-      ],
+      ];
+    const extractLinksOutput = await Promise.all([
+      ...runGroup(now),
+      ...afterComposites(deferred),
+      ...runGroup(claimed, claimingBlocks(this.compositeBlocks(action))),
     ]);
 
     return { links: this.dedupeLinks(extractLinksOutput.flatMap(output => output.links)) };
@@ -263,79 +323,64 @@ export class ActorDerivedResourceExecuteTriplePattern extends ActorDerivedResour
     container: string,
     queryPatterns: Algebra.Pattern[],
   ): ((quad: RDF.Quad) => boolean) | undefined {
-    const blocks = this.acceptedBlocksWith(action, pattern, container);
-    if (!this.answeredByAcceptedComposite(action, blocks, pattern, queryPatterns)) {
-      return undefined;
-    }
-
-    const domainIsDelimited = isDomainDelimited(container);
-    const anchorPositions = new Set<QuadTermName>();
-    for (const block of blocks) {
-      if (block.anchorTerms.length === 0) {
-        return undefined;
-      }
-      for (const anchor of block.anchorTerms) {
-        if (anchor.termType === 'Variable') {
-          // A variable repeated in the pattern binds the same term at each of its positions
-          const [ position ] = filterQuadTermNames(pattern, term => term.equals(anchor));
-          if (!position) {
-            return undefined;
-          }
-          anchorPositions.add(position);
-        } else if (anchor.termType !== 'NamedNode' || !isWithinDomain(anchor.value, container, domainIsDelimited)) {
-          // The join only filters for a block whose constant anchors are within the domain
-          return undefined;
-        }
-      }
-    }
-
-    const positions = [ ...anchorPositions ];
-    return quad => positions.every(position => quad[position].termType === 'BlankNode' ||
-      isWithinDomain(quad[position].value, container, domainIsDelimited));
+    // Without the claim filter, claims are decided as before it (see patternClaim)
+    const claim = patternClaim(action.compositeResponses?.acceptedBlocks() ?? [], pattern, container, queryPatterns,
+      action.context, this.claimFilter);
+    return claim ? quad => isClaimed(claim, quad) : undefined;
   }
 
   /**
-   * The composites the join took on for the given container that hold this pattern. Only known for
-   * certain once the composite response gate is closed, though a block once accepted stays accepted.
+   * Whether an entry is to be asked without what the composites claim: its resource answers batches, and the query patterns its pattern answers all lie in a composite block
+   * over the same resource.
    */
-  protected acceptedBlocksWith(
+  protected claimableEntry(
+    action: IActionDerivedResourceExecute,
+    queryPatterns: Algebra.Pattern[],
+  ): (entry: readonly [Algebra.Pattern, IDerivedResource]) => boolean {
+    const inComposite = new Set(this.compositeBlocks(action).flatMap(block => block.operations
+      .flatMap(operation => this.extractPatternsQuery(operation))
+      .map(pattern => `${block.resource.baseUrl}\n${patternTermsKey(pattern)}`)));
+    return ([ pattern, resource ]) => {
+      if (!isBatchQuerySource(resource.querySource)) {
+        return false;
+      }
+      const answered = queryPatterns.filter(queryPattern =>
+        matchPatternMappings(queryPattern, pattern, { skipVarMapping: true }));
+      return answered.length > 0 &&
+        answered.every(queryPattern => inComposite.has(`${resource.baseUrl}\n${patternTermsKey(queryPattern)}`));
+    };
+  }
+
+  /**
+   * What a server may leave out of its answer to a pattern sent to a resource: the quads that every query pattern it
+   * answers has claimed by an accepted composite, the client dropping these on import anyway. Undefined when that
+   * is not a single claim over variables of the pattern, the pattern then being asked for whole.
+   * @param blocks The composite blocks taken to answer: those sent, or those accepted once they are answered.
+   */
+  protected serverClaim(
     action: IActionDerivedResourceExecute,
     pattern: Algebra.Pattern,
     container: string,
-  ): ICompositeExecutionBlock[] {
-    const key = this.termsKey(pattern);
-    return (action.compositeResponses?.acceptedBlocks() ?? []).filter(block =>
-      block.resource.baseUrl === container &&
-      block.operations.some(operation => this.extractPatternsQuery(operation)
-        .some(inner => this.termsKey(inner) === key)));
-  }
-
-  /**
-   * Whether the given accepted composites answer this pattern wherever the query has it. The quads left
-   * out of the store are left out for every join reading it, so each join the pattern occurs in, such
-   * as every branch of a union, needs a composite answering it there.
-   */
-  protected answeredByAcceptedComposite(
-    action: IActionDerivedResourceExecute,
-    blocks: ICompositeExecutionBlock[],
-    pattern: Algebra.Pattern,
     queryPatterns: Algebra.Pattern[],
-  ): boolean {
-    const key = this.termsKey(pattern);
-    const isPattern = (operation: Algebra.Operation): boolean => operation.type === Algebra.Types.PATTERN &&
-      this.termsKey(<Algebra.Pattern> operation) === key;
-
-    const controller = action.context.get(KeysRdfJoin.adaptiveJoinController);
-
-    if (blocks.length === 0 || queryPatterns.length === 0 || !controller) {
-      return false;
+    blocks: ICompositeExecutionBlock[],
+  ): IPatternClaim | undefined {
+    const answered = queryPatterns.filter(queryPattern =>
+      matchPatternMappings(queryPattern, pattern, { skipVarMapping: true }));
+    const claims = answered.map(queryPattern => patternClaim(
+      blocks,
+      queryPattern,
+      container,
+      queryPatterns,
+      action.context,
+    ));
+    const [ first ] = claims;
+    if (!first || claims.some(claim => claim === undefined || claim.domain !== first.domain ||
+      claim.positions.length !== first.positions.length ||
+      claim.positions.some(position => !first.positions.includes(position)))) {
+      return undefined;
     }
-
-    const occurrences = queryPatterns.filter(isPattern).length;
-    const covered = controller.getComponents()
-      .filter(component => blocks.some(block => component.canCoverOperations(block.operations)))
-      .reduce((count, component) => count + component.operations.filter(isPattern).length, 0);
-    return covered >= occurrences;
+    // The positions are those of the query pattern: the pattern sent must hold a variable there as well
+    return first.positions.every(position => pattern[position].termType === 'Variable') ? first : undefined;
   }
 
   /**
@@ -561,4 +606,14 @@ export interface IActorDerivedResourceExecuteTriplePatternArgs extends IActorDer
    * @default {false}
    */
   deferCompositeCoveredPatterns?: boolean;
+  /**
+   * Whether a request for patterns a composite over the same resource answers leaves out what the composites claim:
+   * the quads whose anchors lie within the resource's domain (see ClaimFilter). The client drops these on import
+   * anyway, so the server no longer sends them. The request goes at once, in the expectation that the resource
+   * accepts every composite sent to it; once they are answered, what the accepted ones do not uphold is asked for. Only
+   * resources that answer batches, as SPARQL endpoints do, are asked this way. The composites then have to supply
+   * the links these quads held (claimFilter on the composite source actor).
+   * @default {false}
+   */
+  claimFilter?: boolean;
 }

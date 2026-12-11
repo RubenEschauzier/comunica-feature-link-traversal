@@ -16,8 +16,15 @@ export interface IBatchQuerySource extends IQuerySource {
    * patterns may occur once for each of them.
    * @param patterns The patterns to match.
    * @param context The action context.
+   * @param claims Per pattern, what accepted composites claim of it: a source that can leaves the quads they claim
+   * out of its answer (see ClaimFilter in bus-derived-resource-execute). Ignoring it only sends more than needed. A
+   * complement claim asks for only the quads it claims, which a source has to honour.
    */
-  queryQuadsBatch: (patterns: Algebra.Pattern[], context: IActionContext) => AsyncIterator<RDF.Quad>;
+  queryQuadsBatch: (
+    patterns: Algebra.Pattern[],
+    context: IActionContext,
+    claims?: ({ domain: string; positions: ('subject' | 'predicate' | 'object' | 'graph')[]; complement?: boolean } | undefined)[],
+  ) => AsyncIterator<RDF.Quad>;
 }
 
 /**

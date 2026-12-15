@@ -304,10 +304,21 @@ export class ActorDerivedResourceExecuteTriplePattern extends ActorDerivedResour
           .then(() => Promise.all(runGroup(entries)))
           .then(outputs => ({ links: outputs.flatMap(output => output.links) })),
       ];
+    // A bound target is never accepted for its whole domain, so a claim of it would never hold and its quads would be
+    // asked for again once the composites are answered. The claims are made on the other blocks sent only, once it is
+    // known which blocks are bound targets, which needs no response
+    const afterRoles = async(
+      entries: (readonly [Algebra.Pattern, IDerivedResource])[],
+    ): Promise<IActorExtractLinksOutput> => {
+      await gate!.waitForRoles();
+      const blocks = this.compositeBlocks(action).filter(block => !gate!.isBoundTarget(block));
+      const outputs = await Promise.all(runGroup(entries, claimingBlocks(blocks)));
+      return { links: outputs.flatMap(output => output.links) };
+    };
     const extractLinksOutput = await Promise.all([
       ...runGroup(now),
       ...afterComposites(deferred),
-      ...runGroup(claimed, claimingBlocks(this.compositeBlocks(action))),
+      ...claimed.length === 0 ? [] : [ afterRoles(claimed) ],
     ]);
 
     return { links: this.dedupeLinks(extractLinksOutput.flatMap(output => output.links)) };

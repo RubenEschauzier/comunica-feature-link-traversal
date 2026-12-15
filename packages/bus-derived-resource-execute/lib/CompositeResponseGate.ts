@@ -12,7 +12,13 @@ export class CompositeResponseGate {
    */
   private readonly responses: Promise<unknown>[] = [];
   private readonly accepted: ICompositeExecutionBlock[] = [];
+  private readonly boundTargets = new Set<ICompositeExecutionBlock>();
   private closeGate!: () => void;
+  private decideRoles!: () => void;
+
+  private readonly rolesDecided = new Promise<void>((resolve) => {
+    this.decideRoles = resolve;
+  });
 
   private readonly closed = new Promise<void>((resolve) => {
     this.closeGate = resolve;
@@ -42,10 +48,41 @@ export class CompositeResponseGate {
   }
 
   /**
-   * Marks that no further composite requests will be added.
+   * Records a composite block taken on as a bound target: it is asked only for the values its seeds bind, so the join
+   * never accepts it for its whole domain, and no claim of it can hold.
+   */
+  public markBoundTarget(block: ICompositeExecutionBlock): void {
+    this.boundTargets.add(block);
+  }
+
+  /**
+   * Whether a composite block was taken on as a bound target. Complete once the roles are decided.
+   */
+  public isBoundTarget(block: ICompositeExecutionBlock): boolean {
+    return this.boundTargets.has(block);
+  }
+
+  /**
+   * Marks that every composite block sent has been taken on as a bound target or not.
+   */
+  public markRolesDecided(): void {
+    this.decideRoles();
+  }
+
+  /**
+   * Resolves once every composite block has been taken on as a bound target or not, which needs no response, or once
+   * the gate is closed.
+   */
+  public async waitForRoles(): Promise<void> {
+    await this.rolesDecided;
+  }
+
+  /**
+   * Marks that no further composite requests will be added. Every role is decided by then.
    */
   public close(): void {
     this.closeGate();
+    this.decideRoles();
   }
 
   /**

@@ -155,104 +155,136 @@ export class ActorDerivedResourceExecuteCompositeSource extends ActorDerivedReso
       undefined;
 
     // The blocks are disjoint over their operations, so they can all be sent without two composite
-    // sources ever covering the same join entry
-    await Promise.allSettled(this.compositeBlocks(action).map(async(block) => {
-      // TODO: Future work: the resource should have a way of indicating its domain, this only
-      // works if the domain of the resource is at where it resides.
-      const domain = block.resource.baseUrl;
-      const domainIsDelimited = isDomainDelimited(domain);
-
-      // An anchor that is already bound to something outside the resource's authority puts the
-      // whole block out of reach, so it is dropped rather than filtered
-      const outOfDomain = block.anchorTerms.some(term => term.termType !== 'Variable' &&
-        !isWithinDomain(term.value, domain, domainIsDelimited));
-
-      if (outOfDomain) {
-        return;
+    // sources ever covering the same join entry. Whether each is taken on as a bound target is decided before any
+    // response, and the triple pattern actor waits on it to claim only what composites the join can accept answer
+    const roleDecisions: Promise<void>[] = [];
+    const runs = this.compositeBlocks(action).map(async(block) => {
+      let decideRole!: () => void;
+      roleDecisions.push(new Promise<void>((resolve) => {
+        decideRole = resolve;
+      }));
+      try {
+        await this.runBlock(block, action, store, skolemId, coordinator, decideRole);
+      } finally {
+        decideRole();
       }
-
-      // Bound composites: a block without a constant sharing a variable with the region of one is asked
-      // only for the values the blocks with a constant (seeds) bind, when those settle at once (one-shot)
-      let seedVariables: RDF.Variable[] = [];
-      if (coordinator) {
-        const role = await this.boundRole(block, adaptiveJoinController, context);
-        if (process.env.DERIVED_BOUND_DEBUG === '1') {
-          process.stderr.write(`[bound] ${domain} ${block.operations.length} ops: ${role?.target ? `target ?${role.target.value}` : role?.seed ? `seed ${role.seed.map(v => `?${v.value}`).join(' ')}` : 'none'}\n`);
-        }
-        // Seed values come from the base operators of the patterns around the constants as well, which hold
-        // the values of every source, not only of those answering composite blocks
-        this.tapRegion(block, adaptiveJoinController, coordinator);
-        if (role?.target) {
-          const target = role.target;
-          const send = (values: RDF.Term[]): Promise<number> =>
-            this.sendBound(block, target, values, adaptiveJoinController, context, store, skolemId);
-          const sendWhole = (answered: ReadonlySet<string>): Promise<number> =>
-            this.sendWhole(block, adaptiveJoinController, context, store, skolemId, { variable: target, answered });
-          const taken = coordinator.addTarget(target, send, { label: domain, sendWhole });
-          if (process.env.DERIVED_BOUND_DEBUG === '1') {
-            process.stderr.write(`[bound] ${domain} target ${taken ? 'bound' : 'whole'} ${JSON.stringify(coordinator.statistics)}\n`);
-          }
-          if (taken) {
-            // Its requests go as seed values come; the block is not accepted, as it is answered only for those
-            return;
-          }
-        } else if (role?.seed) {
-          seedVariables = role.seed;
-        }
-      }
-
-      if (block.core) {
-        await this.sendExtended(block, block.core, action, adaptiveJoinController, store, skolemId, {
-          coordinator,
-          seedVariables,
-        });
-        return;
-      }
-
-      const answers = this.answersOf(block, this.blockQuery(block, context),
-        context,
-      );
-      const responded = answers.getProperty<Promise<void>>('responded');
-      if (responded) {
-        action.compositeResponses?.add(responded);
-      }
-      let bindingsStream = this.traceWhole(
-        block,
-        this.withinDomain(block, this.scopeBlankNodes(answers, domain, store, skolemId)),
-      );
-      let releaseSeed: (() => void) | undefined;
-      if (coordinator && seedVariables.length > 0) {
-        const tapped = coordinator.tapSeed(bindingsStream, seedVariables, domain);
-        bindingsStream = tapped.stream;
-        releaseSeed = tapped.release;
-      }
-
-      // Only add the non-composite filters to qurey execution once composite has responded.
-      // If composite is delayed we still execute query normally allowing us to produce results locally.
-      if (responded) {
-        await responded;
-      }
-
-      const accepted = adaptiveJoinController.addCompositeSource(block.operations, bindingsStream, {
-        authoritativeDomain: domain,
-        anchorTerms: block.anchorTerms,
-      });
-
-      if (accepted) {
-        action.compositeResponses?.accept(block);
-      } else {
-        // The join never reads it, so it ends nothing
-        releaseSeed?.();
-        this.discardAnswers(block, [ answers ]);
-      }
-
-      // TODO: Think about how reachability works when we aggregate over data.
-      // When we aggregate over something that is not reachable, we will still include
-      // it in results so reachability becomes muddy. Some formalizations maybe,
-      // maybe call it the hybrid cMatch - all criterion?
-    }));
+    });
+    // eslint-disable-next-line ts/no-floating-promises
+    Promise.all(roleDecisions).then(() => action.compositeResponses?.markRolesDecided());
+    await Promise.allSettled(runs);
 
     return { links: []};
+  }
+
+  /**
+   * Sends one composite block, bound or whole, and hands its answer to the join. Calls decideRole once the block has
+   * been taken on as a bound target or not.
+   */
+  protected async runBlock(
+    block: ICompositeExecutionBlock,
+    action: IActionDerivedResourceExecute,
+    store: IAggregatedStore,
+    skolemId: string | undefined,
+    coordinator: BoundCompositeCoordinator | undefined,
+    decideRole: () => void,
+  ): Promise<void> {
+    const context = action.context;
+    const adaptiveJoinController = context.getSafe(KeysRdfJoin.adaptiveJoinController);
+
+    // TODO: Future work: the resource should have a way of indicating its domain, this only
+    // works if the domain of the resource is at where it resides.
+    const domain = block.resource.baseUrl;
+    const domainIsDelimited = isDomainDelimited(domain);
+
+    // An anchor that is already bound to something outside the resource's authority puts the
+    // whole block out of reach, so it is dropped rather than filtered
+    const outOfDomain = block.anchorTerms.some(term => term.termType !== 'Variable' &&
+      !isWithinDomain(term.value, domain, domainIsDelimited));
+
+    if (outOfDomain) {
+      return;
+    }
+
+    // Bound composites: a block without a constant sharing a variable with the region of one is asked
+    // only for the values the blocks with a constant (seeds) bind, when those settle at once (one-shot)
+    let seedVariables: RDF.Variable[] = [];
+    if (coordinator) {
+      const role = await this.boundRole(block, adaptiveJoinController, context);
+      if (process.env.DERIVED_BOUND_DEBUG === '1') {
+        process.stderr.write(`[bound] ${domain} ${block.operations.length} ops: ${role?.target ? `target ?${role.target.value}` : role?.seed ? `seed ${role.seed.map(v => `?${v.value}`).join(' ')}` : 'none'}\n`);
+      }
+      // Seed values come from the base operators of the patterns around the constants as well, which hold
+      // the values of every source, not only of those answering composite blocks
+      this.tapRegion(block, adaptiveJoinController, coordinator);
+      if (role?.target) {
+        const target = role.target;
+        const send = (values: RDF.Term[]): Promise<number> =>
+          this.sendBound(block, target, values, adaptiveJoinController, context, store, skolemId);
+        const sendWhole = (answered: ReadonlySet<string>): Promise<number> =>
+          this.sendWhole(block, adaptiveJoinController, context, store, skolemId, { variable: target, answered });
+        const taken = coordinator.addTarget(target, send, { label: domain, sendWhole });
+        if (process.env.DERIVED_BOUND_DEBUG === '1') {
+          process.stderr.write(`[bound] ${domain} target ${taken ? 'bound' : 'whole'} ${JSON.stringify(coordinator.statistics)}\n`);
+        }
+        if (taken) {
+          // Its requests go as seed values come; the block is not accepted, as it is answered only for those
+          action.compositeResponses?.markBoundTarget(block);
+          return;
+        }
+      } else if (role?.seed) {
+        seedVariables = role.seed;
+      }
+    }
+
+    decideRole();
+
+    if (block.core) {
+      await this.sendExtended(block, block.core, action, adaptiveJoinController, store, skolemId, {
+        coordinator,
+        seedVariables,
+      });
+      return;
+    }
+
+    const answers = this.answersOf(block, this.blockQuery(block, context), context);
+    const responded = answers.getProperty<Promise<void>>('responded');
+    if (responded) {
+      action.compositeResponses?.add(responded);
+    }
+    let bindingsStream = this.traceWhole(
+      block,
+      this.withinDomain(block, this.scopeBlankNodes(answers, domain, store, skolemId)),
+    );
+    let releaseSeed: (() => void) | undefined;
+    if (coordinator && seedVariables.length > 0) {
+      const tapped = coordinator.tapSeed(bindingsStream, seedVariables, domain);
+      bindingsStream = tapped.stream;
+      releaseSeed = tapped.release;
+    }
+
+    // Only add the non-composite filters to qurey execution once composite has responded.
+    // If composite is delayed we still execute query normally allowing us to produce results locally.
+    if (responded) {
+      await responded;
+    }
+
+    const accepted = adaptiveJoinController.addCompositeSource(block.operations, bindingsStream, {
+      authoritativeDomain: domain,
+      anchorTerms: block.anchorTerms,
+    });
+
+    if (accepted) {
+      action.compositeResponses?.accept(block);
+    } else {
+      // The join never reads it, so it ends nothing
+      releaseSeed?.();
+      this.discardAnswers(block, [ answers ]);
+    }
+
+    // TODO: Think about how reachability works when we aggregate over data.
+    // When we aggregate over something that is not reachable, we will still include
+    // it in results so reachability becomes muddy. Some formalizations maybe,
+    // maybe call it the hybrid cMatch - all criterion?
   }
 
   /**

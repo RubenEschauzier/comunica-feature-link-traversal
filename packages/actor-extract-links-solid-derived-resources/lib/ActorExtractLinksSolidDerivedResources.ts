@@ -1,7 +1,7 @@
 import { ActorInitQueryBase, QueryEngineBase } from '@comunica/actor-init-query';
 import { ActorExtractLinks, IActionExtractLinks, IActorExtractLinksOutput, IActorExtractLinksArgs, IExtractPattern } from '@comunica/bus-extract-links';
 import { KeysInitQuery, KeysQueryOperation, KeysQuerySourceIdentify, KeysStatistics } from '@comunica/context-entries';
-import { KeysQuerySourceIdentifyLinkTraversal, KeysRdfJoin, KeysRdfResolveHypermediaLinks } from '@comunica/context-entries-link-traversal';
+import { KeysKnownSourceDelegation, KeysQuerySourceIdentifyLinkTraversal, KeysRdfJoin, KeysRdfResolveHypermediaLinks } from '@comunica/context-entries-link-traversal';
 import { TestResult, IActorTest, passTestVoid, failTest, IActorArgs, ActionContextKey } from '@comunica/core';
 import { IActionContext, ILink, IQuerySource } from '@comunica/types';
 import type * as RDF from '@rdfjs/types';
@@ -9,7 +9,7 @@ import { FragmentSelectorShape } from '@comunica/types';
 import { MediatorDerivedResourceIdentify } from '@comunica/bus-derived-resource-identify';
 import {
   claimingBlocks,
-  CompositeResponseGate,
+  CompositeCoordination,
   KnownSourceClaims,
   MediatorDerivedResourceExecute,
   operationPatterns,
@@ -25,8 +25,8 @@ import type { IDynamicFilter } from '@comunica/types-link-traversal';
 import { Readable } from 'readable-stream';
 
 /**
- * The resources taken up so far, per query. Several documents and descriptions can link the same
- * resource, and every time it is taken up it answers its part of the query again. Keyed by the
+ * The resources used so far, per query. Several documents and descriptions can link the same
+ * resource, and every time it is used it answers its part of the query again. Keyed by the
  * dynamic link filter, which lives exactly as long as the query. Kept outside of the actor, as the
  * components generator cannot read the type of a field holding it.
  */
@@ -39,27 +39,15 @@ const claimedResources = new WeakMap<IDynamicFilter, Set<string>>();
 const delegatedQueries = new WeakSet<IDynamicFilter>();
 
 /**
- * The interface type a known SPARQL endpoint is taken up with, as a pod linking it would declare it.
+ * The interface type a known SPARQL endpoint is used with, as a pod linking it would declare it.
  */
 const SPARQL_ENDPOINT = 'http://rdfs.org/ns/void#sparqlEndpoint';
 
-/**
- * Context entries of known-endpoint delegation.
- */
-export const KeysKnownSourceDelegation = {
-  /**
-   * The urls of the known sources to delegate composite blocks to, when not all of them: only these are
-   * taken up (see delegateToKnownSources). Absent, every known source with one declared namespace is.
-   */
-  delegatedKnownSources: new ActionContextKey<string[]>(
-    '@comunica/actor-extract-links-solid-derived-resources:delegatedKnownSources',
-  ),
-};
 
 /**
  * A comunica Solid Derived Resources Extract Links Actor.
  *
- * Takes up the resources with query capability a document links to, which are found on the
+ * Uses the resources with query capability a document links to, which are found on the
  * derived-resource-discover bus, and has them identified, partitioned and executed by the derived
  * resource actors.
  */
@@ -68,7 +56,7 @@ export class ActorExtractLinksSolidDerivedResources extends ActorExtractLinks {
   public readonly mediatorDerivedResourceIdentify: MediatorDerivedResourceIdentify;
   public readonly mediatorDerivedResourceExecute: MediatorDerivedResourceExecute;
   public readonly mediatorDerivedResourcePartition: MediatorDerivedResourcePartition;
-  public readonly holdPodLinks: boolean;
+  public readonly holdLinks: boolean;
   public readonly delegateToKnownSources: boolean;
   public readonly claimKnownSources: boolean;
   public readonly queryEngine: QueryEngineBase;
@@ -79,7 +67,7 @@ export class ActorExtractLinksSolidDerivedResources extends ActorExtractLinks {
     this.mediatorDerivedResourceIdentify = args.mediatorDerivedResourceIdentify;
     this.mediatorDerivedResourceExecute = args.mediatorDerivedResourceExecute;
     this.mediatorDerivedResourcePartition = args.mediatorDerivedResourcePartition;
-    this.holdPodLinks = args.holdPodLinks;
+    this.holdLinks = args.holdLinks;
     this.delegateToKnownSources = args.delegateToKnownSources ?? false;
     this.claimKnownSources = args.claimKnownSources ?? false;
 
@@ -97,55 +85,21 @@ export class ActorExtractLinksSolidDerivedResources extends ActorExtractLinks {
   }
 
   public async run(action: IActionExtractLinks): Promise<IActorExtractLinksOutput> {    
-    // TODO BEFORE EXPERIMENT:
-    // 1). Formalize some of the things we've implemented here. Think about the temporal aspect
-    // when doing overlap / deduplication etc
-    // 2). Implement a cost function for determining IF and WHICH derived resources to use.
-    // Think about what micro-benchmarks and abalations we need:
-    // Abelations:
-    // 0. Adaptive only
-    // 1. QPF only
-    // 2. Triple pattern only
-    // 3. Triple pattern / QPF + star
-    // 4. Triple pattern / QPF + linear
-    // 5. Triple pattern + star + linear (star-only)
-    // 6. Triple pattern + star + linear (cost fn)
-    // Addition experiments
-    // 7. Full system + multiple client scaling
-    // Micro-benchmark
-    // 8. Show query where using star is bad
-    // 9. Show query where data distribution shows star first is bad
-    // 10. Show query where we need deduplication 
-    // 11. Show query where first choice is bad but adaptive learns later choice to make
-    // / where filtering is better / worse than not using / following existing partition
-    // TODO AFTER THIS:
-    // 1. Possibly make adaptive partitioning strategy that if we find next derived resource
-    // we can change our approach
-    // 2. Deal with overlapping triples when domain also overlaps. 
-    // Needs to stateful: Track previous allocations of derived resources
-    // so when at later stage we find overlapping resource we know what we did so we dont 'forget' 
-    // that we already allocated a part of the sub-query
-    // Also when we have all identified derived-resources, cost-based selection as with 1.
-    // 3. After formalizing look at what we still need to implement based on formalizations
-
-    // TODO: How do we deal with potentially overlapping triples in composite resources
-    // partitioning the query, estimating cost of triple patterns.
-    // how do we filter / execute plan etc
-
     let context = action.context;
     const dynamicLinkFilter = context.getSafe(KeysRdfResolveHypermediaLinks.dynamicFilter);
-    // The known sources are there from the start, so they are taken up at the first links of the query,
-    // which the answers of the known sources themselves can be
+
+    // The known sources are there from the start, so they are dereferenced at the
+    // first links of the query, which the answers of the known sources themselves can be
     if (this.delegateToKnownSources && !delegatedQueries.has(dynamicLinkFilter)) {
       delegatedQueries.add(dynamicLinkFilter);
       this.delegateKnownSources(context);
     }
+    
     if (this.isInterface(context, action.url)) {
       return { links: [] };
     }
-    // Find the resources the document links to. A description that every document of a pod links to
-    // is taken up by the first of them only, by the actor following the link, as taking it up again
-    // would hand the join a second copy of every composite answer
+
+    // Find the resources the document links to.
     const { discovered } = await this.mediatorDerivedResourceDiscover.mediate({
       url: action.url,
       metadata: this.forwardMetadata(action.metadata),
@@ -157,8 +111,7 @@ export class ActorExtractLinksSolidDerivedResources extends ActorExtractLinks {
     if (discovered.length === 0) {
       return { links: [] }
     }
-    // console.log(`Found links for: ${action.url}`)
-    // console.log(discovered)
+
     // The links extracted from this actor are returned async (if a manager exists),
     // to prevent the relatively large amount of work done in this actor to stall traversal.
     const manager = context.get(KeysQuerySourceIdentifyLinkTraversal.linkTraversalManager);
@@ -166,16 +119,16 @@ export class ActorExtractLinksSolidDerivedResources extends ActorExtractLinks {
       return { links: await this.executeDerivedResources(action, discovered, () => {}) };
     }
 
-    // The links just returned can lead into the pods these resources cover, but which documents they
-    // cover is only known once the resources are executed. Until then those links are held back
-    // rather than crawled, as a crawled document would be answered a second time by its resource
-    // Without holding, those links are crawled as usual, see holdPodLinks
-    const releases = this.holdPodLinks ?
-      discovered.map(({ scope }) => dynamicLinkFilter.hold(scope)) :
-      [];
+    // The links just returned can lead into the stores these resources cover, but which documents they
+    // cover is only known once the resources are executed. Hold back these links untill the resource
+    // answers
+    const releases = this.holdLinks ?
+      discovered.map(({ scope }) => dynamicLinkFilter.hold(scope)) : [];
     const release = (): void => releases.forEach(releaseHold => releaseHold());
 
     const controller = new AbortController();
+
+    // Ensures traversal won't end when only derived resources are dereferencing
     manager.addDereferencingDerivedResource(controller);
     this.executeDerivedResources(action, discovered, release)
       .then(async(links) => {
@@ -209,22 +162,25 @@ export class ActorExtractLinksSolidDerivedResources extends ActorExtractLinks {
     const context = action.context;
     const dynamicLinkFilter = context.getSafe(KeysRdfResolveHypermediaLinks.dynamicFilter);
 
-    // Often already underway, as the descriptions of the seeds are fetched before the seeds are. A
-    // description that cannot be read, such as one that does not exist, leaves the others usable
+    // Wait for discovery (dereferencing mostly) of derived resources to finish
     const found = await Promise.all(discovered.map(({ resources }) => resources.catch(() => [])));
+
     // Several documents and descriptions can link the same resource, such as the SPARQL endpoint of
-    // the pod, which is taken up once
+    // the pod, which is used once
     const derivedResourcesUnidentified = this.claimResources(context, found.flat());
     if (derivedResourcesUnidentified.length === 0) {
       releaseHeldLinks();
       return [];
     }
+
+    // Ensures found derived resources are not dereferenced again
     for (const resource of derivedResourcesUnidentified) {
       if (resource.filterUri) {
         dynamicLinkFilter.addExact(resource.filterUri.url);
       }
     }
 
+    // Identify the type of derived resource
     const derivedResourcesIdentifyOutputs = await Promise.all(
       derivedResourcesUnidentified.map(resource =>
         this.mediatorDerivedResourceIdentify.mediate({
@@ -237,13 +193,9 @@ export class ActorExtractLinksSolidDerivedResources extends ActorExtractLinks {
       )
     );
 
-    const successfullyIdentified = derivedResourcesIdentifyOutputs.filter(
-      result => result !== null
-    );
-
-    const derivedResourcesIdentified = successfullyIdentified.map(
-      output => output!.derivedResourceIdentified
-    );
+    const derivedResourcesIdentified = derivedResourcesIdentifyOutputs
+      .filter(result => result !== null)
+      .map(output => output!.derivedResourceIdentified);
 
     // A composite answers over the union of the documents it aggregates, so it can only join over them
     // if its server gives every blank node one label throughout them, in the documents as well as in
@@ -256,12 +208,8 @@ export class ActorExtractLinksSolidDerivedResources extends ActorExtractLinks {
     for (const baseUrl of new Set(scoped.map(resource => resource.baseUrl))) {
       store?.addBlankNodeScope?.(baseUrl);
     }
-
-    // Which documents no longer have to be crawled is left to the execute actors: only one that
-    // answers every pattern over a resource's documents, as the triple pattern actor does, may take
-    // them off the crawl. A composite answers just its own sub-query, so the rest of the query still
-    // needs those documents
-
+    
+    // Partition the query into composite blocks to be pushed down and executed
     const { resourceExecutionBlocks } = await this.mediatorDerivedResourcePartition.mediate(
       {
         operation: action.context.getSafe(KeysInitQuery.query),
@@ -271,20 +219,19 @@ export class ActorExtractLinksSolidDerivedResources extends ActorExtractLinks {
       }
     );
 
-    // Without composite blocks there are no composite answers to wait for
-    const compositeResponses = new CompositeResponseGate();
+    const compositeResponses = new CompositeCoordination();
     if (!resourceExecutionBlocks.some(block => block.type === 'composite')) {
       compositeResponses.close();
     }
 
-    console.log(`Executing: ${action.url}`)
     const { links } = await this.mediatorDerivedResourceExecute.mediate({
       executionBlocks: resourceExecutionBlocks,
       compositeResponses,
       context,
     });
-    // The execute actors have now told the filter what they cover, so links into these pods can be
-    // decided on
+
+    // The execute actors have now told the traversal filter what they cover, so 
+    // links can be returned
     releaseHeldLinks();
 
     return links;
@@ -342,7 +289,7 @@ export class ActorExtractLinksSolidDerivedResources extends ActorExtractLinks {
       if (compositeBlocks.length === 0) {
         return decider([]);
       }
-      const compositeResponses = new CompositeResponseGate();
+      const compositeResponses = new CompositeCoordination();
       // The execute actors are done once every composite has been answered and the join has taken it on or not
       await this.mediatorDerivedResourceExecute.mediate({
         executionBlocks: compositeBlocks,
@@ -421,14 +368,11 @@ export class ActorExtractLinksSolidDerivedResources extends ActorExtractLinks {
   }
 
   /**
-   * The resources not yet taken up in this query, which are claimed for it. A resource is known by
-   * the url its template resolves to. Those urls are kept off the crawl as well: they answer queries
-   * rather than describe data.
-   *
-   * A resource that is a source of the query itself, such as a known SPARQL endpoint a pod also links
-   * to, is not taken up: the query already asks it what it can answer, and taking it up as well would
-   * ask it again for every triple pattern, unbound. The documents it covers are still taken off the
-   * crawl, as the query already asks it every pattern over them.
+   * Assigns discovered resources to a query to ensure future link extractions don't 
+   * rediscover the same resource. 
+   * 
+   * If a resource is a known query source given by user it disregards it as it 
+   * would lead to using a known endpoint a second time as derived resource.
    */
   protected claimResources<T extends IDerivedResourceRaw>(context: IActionContext, resources: T[]): T[] {
     const dynamicLinkFilter = context.getSafe(KeysRdfResolveHypermediaLinks.dynamicFilter);
@@ -469,7 +413,7 @@ export class ActorExtractLinksSolidDerivedResources extends ActorExtractLinks {
 
   /**
    * Whether the url is that of an interface rather than of a document of a pod: a query source given
-   * with a type, such as a SPARQL endpoint, or a resource taken up in this query. What links are read from
+   * with a type, such as a SPARQL endpoint, or a resource used in this query. What links are read from
    * those is read from answers and descriptions of the interface, which link no derived resources and lie
    * in no container of a pod.
    */
@@ -569,10 +513,10 @@ export interface IActorExtractLinksSolidDerivedResourcesArgs
    * is ever taken off the crawl and holding only delays it, so it can be disabled.
    * @default {true}
    */
-  holdPodLinks: boolean;
+  holdLinks: boolean;
   /**
    * Whether the known sources are delegated composite blocks as well: every query source given as a SPARQL
-   * endpoint with one namespace declared for it (the context entry sourceNamespaces) is taken up as a composite
+   * endpoint with one namespace declared for it (the context entry sourceNamespaces) is used as a composite
    * resource claiming that namespace, at the start of the query. The query still asks it every triple pattern;
    * the join drops the base tuples its composites answer, as it does for a pod's. The context entry
    * delegatedKnownSources restricts it to the endpoints it names.
@@ -692,6 +636,7 @@ export interface IDerivedResource {
   interfaceType?: string;
 }
 
+// Stub which currently isn't really used
 export interface IDerivedResourceCoefficients {
   /**
    * How costly the resource is server-side

@@ -14,12 +14,6 @@ export class ActorDerivedResourcePartitionStarFirst extends ActorDerivedResource
 
   public constructor(args: IActorDerivedResourcePartitionStarFirstArgs) {
     super(args);
-    if (process.env.DERIVED_EXTEND_BLOCKS !== undefined) {
-      // The variable switched extended blocks on before they were a parameter; ignoring it would run the engine
-      // without them, without a sign
-      throw new Error('DERIVED_EXTEND_BLOCKS is no longer read: set extendBlocks on ' +
-        'ActorDerivedResourcePartitionStarFirst in the engine config instead');
-    }
     this.extendBlocks = args.extendBlocks ?? false;
   }
 

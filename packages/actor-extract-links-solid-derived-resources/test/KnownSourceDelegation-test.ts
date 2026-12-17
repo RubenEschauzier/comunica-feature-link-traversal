@@ -1,11 +1,8 @@
 import { KeysInitQuery } from '@comunica/context-entries';
-import { KeysRdfResolveHypermediaLinks } from '@comunica/context-entries-link-traversal';
+import { KeysKnownSourceDelegation, KeysRdfResolveHypermediaLinks } from '@comunica/context-entries-link-traversal';
 import { ActionContext } from '@comunica/core';
 import type { IActionContext } from '@comunica/types';
-import {
-  ActorExtractLinksSolidDerivedResources,
-  KeysKnownSourceDelegation,
-} from '../lib/ActorExtractLinksSolidDerivedResources';
+import { ActorExtractLinksSolidDerivedResources } from '../lib/ActorExtractLinksSolidDerivedResources';
 
 const VENDOR = 'http://fedshop-proxy:34320/vendor0/sparql';
 const VENDOR_NS = 'http://fedshop-proxy:3000/vendor0/';
@@ -37,14 +34,14 @@ describe('ActorExtractLinksSolidDerivedResources delegating to known sources', (
     });
   });
 
-  it('takes up every known SPARQL endpoint with one declared namespace, claiming that namespace', () => {
+  it('uses every known SPARQL endpoint with one declared namespace, claiming that namespace', () => {
     expect(ActorExtractLinksSolidDerivedResources.knownSourceResources(context)).toEqual([
       resource(VENDOR, VENDOR_NS),
       resource(RATINGSITE, RATINGSITE_NS),
     ]);
   });
 
-  it('takes up only the known sources named in delegatedKnownSources', () => {
+  it('uses only the known sources named in delegatedKnownSources', () => {
     const only = context.set(KeysKnownSourceDelegation.delegatedKnownSources, [ RATINGSITE ]);
     expect(ActorExtractLinksSolidDerivedResources.knownSourceResources(only)).toEqual([
       resource(RATINGSITE, RATINGSITE_NS),
@@ -58,7 +55,7 @@ describe('ActorExtractLinksSolidDerivedResources delegating to known sources', (
     expect(ActorExtractLinksSolidDerivedResources.knownSourceResources(declared)).toEqual([]);
   });
 
-  it('leaves out known sources of another type, and takes up a source given with a term value once', () => {
+  it('leaves out known sources of another type, and uses a source given with a term value once', () => {
     const sources = context.set(KeysInitQuery.querySourcesUnidentified, <any[]> [
       { type: 'qpf', value: VENDOR },
       { type: 'sparql', value: { termType: 'NamedNode', value: RATINGSITE }},
@@ -69,7 +66,7 @@ describe('ActorExtractLinksSolidDerivedResources delegating to known sources', (
     ]);
   });
 
-  it('takes up nothing without declared namespaces', () => {
+  it('uses nothing without declared namespaces', () => {
     expect(ActorExtractLinksSolidDerivedResources
       .knownSourceResources(context.delete(KeysRdfResolveHypermediaLinks.sourceNamespaces))).toEqual([]);
   });

@@ -1,8 +1,8 @@
-import { ActorDerivedResourceDiscoverDeclared, DERIVED_RESOURCES } from '@comunica/actor-derived-resource-discover-declared';
 import {
-  ActorDerivedResourceDiscoverInterfaceLink,
-  VOID_SPARQL_ENDPOINT,
-} from '@comunica/actor-derived-resource-discover-interface-link';
+  ActorDerivedResourceDiscoverDeclared,
+  DERIVED_RESOURCES,
+} from '@comunica/actor-derived-resource-discover-declared';
+import { ActorDerivedResourceDiscoverInterfaceLink } from '@comunica/actor-derived-resource-discover-interface-link';
 import type { ActorDerivedResourceDiscover } from '@comunica/bus-derived-resource-discover';
 import { KeysDerivedResourceIdentify, KeysRdfResolveHypermediaLinks } from '@comunica/context-entries-link-traversal';
 import { ActionContext, Bus } from '@comunica/core';
@@ -14,6 +14,7 @@ import { Readable } from 'readable-stream';
 import { ActorDerivedResourceDiscoverDescribedBy } from '../lib/ActorDerivedResourceDiscoverDescribedBy';
 import '@comunica/utils-jest';
 
+const VOID_SPARQL_ENDPOINT = 'http://rdfs.org/ns/void#sparqlEndpoint';
 const DF = new DataFactory();
 const DESCRIBED_BY = 'http://www.w3.org/2007/05/powder-s#describedby';
 const POD = 'http://localhost:3000/pods/00000000000000000065/';
@@ -116,7 +117,7 @@ describe('ActorDerivedResourceDiscoverDescribedBy', () => {
     beforeEach(() => {
       const bus: any = new Bus({ name: 'bus' });
       mediator = new MediatorCombineArray({ name: 'mediator', bus, fields: [ 'discovered' ], filterErrors: true });
-      mediatorDereferenceRdf.mediate = jest.fn(async() => ({
+      jest.spyOn(mediatorDereferenceRdf, 'mediate').mockImplementation(async() => ({
         data: stream([
           DF.quad(DF.namedNode(POD), DF.namedNode(`${DERIVED_RESOURCES}derivedResource`), DF.blankNode('r')),
           DF.quad(DF.blankNode('r'), DF.namedNode(`${DERIVED_RESOURCES}template`), DF.literal('derived/qpf')),
@@ -133,7 +134,11 @@ describe('ActorDerivedResourceDiscoverDescribedBy', () => {
         mediatorDerivedResourceDiscover: mediator,
       });
       new ActorDerivedResourceDiscoverDeclared({ name: 'declared', bus, mediatorDereference: <any> {}});
-      new ActorDerivedResourceDiscoverInterfaceLink({ name: 'interface-link', bus, predicates: [ VOID_SPARQL_ENDPOINT ]});
+      new ActorDerivedResourceDiscoverInterfaceLink({
+        name: 'interface-link',
+        bus,
+        predicates: [ VOID_SPARQL_ENDPOINT ],
+      });
     });
 
     it('discovers the resources of a description through the link of a document', async() => {

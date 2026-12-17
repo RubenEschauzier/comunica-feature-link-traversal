@@ -192,7 +192,7 @@ export class QuerySourceParameterizedQuery implements IQuerySource {
     }
 
     // The moment the response arrives is exposed as the 'responded' property, so that requests
-    // which can wait for it are not sent alongside it; see CompositeResponseGate
+    // which can wait for it are not sent alongside it; see CompositeCoordination
     let responded!: () => void;
     const iterator = new TransformIterator(async () => {
       try {

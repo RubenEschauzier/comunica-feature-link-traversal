@@ -29,7 +29,6 @@ export class ActorDerivedResourceIdentifyTriplePatternQuery extends ActorDerived
   }
 
   public async test(action: IActionDerivedResourceIdentify): Promise<TestResult<IActorTest, ITriplePatternSideData>> {
-    // TODO: What to do with quad patterns
     let context = action.context;
     const filter = action.derivedResourceUnidentified.filter;
     const parameters = this.extractTemplateParams(action.derivedResourceUnidentified.template);
@@ -107,7 +106,6 @@ export class ActorDerivedResourceIdentifyTriplePatternQuery extends ActorDerived
 
     const proxySource = new QuerySourceParameterizedPattern(
       templateString,
-      // The test function guarantees CONSTRUCT = WHERE clause and template is one pattern
       sideData.operation.template[0],
       sideData.parameters,
       this.mediatorDereferenceRdf,

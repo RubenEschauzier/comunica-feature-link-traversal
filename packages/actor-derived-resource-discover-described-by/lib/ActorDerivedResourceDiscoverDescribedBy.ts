@@ -16,13 +16,7 @@ import { failTest, passTestVoid } from '@comunica/core';
  * Follows a link from a document to the description of its pod, such as
  * `<profile/card#me> powder-s:describedby <.meta>`, and discovers the resources that description links
  * to by fetching it and discovering on it in turn, as a description.
- *
- * Every document of a pod can link the same description, so it is taken up once per query: by the
- * first document that links it, after which it is kept off the crawl. It is fetched once as well, and
- * not at all when it was already fetched ahead of the seeds. Links are only followed from documents
- * met during traversal, not from descriptions, so descriptions linking further descriptions are not
- * followed indefinitely.
- */
+*/
 export class ActorDerivedResourceDiscoverDescribedBy extends ActorDerivedResourceDiscover {
   public readonly predicates: string[];
   public readonly mediatorDereferenceRdf: MediatorDereferenceRdf;
@@ -47,11 +41,11 @@ export class ActorDerivedResourceDiscoverDescribedBy extends ActorDerivedResourc
       action.metadata,
       quad => this.predicates.includes(quad.predicate.value) && quad.object.termType === 'NamedNode',
     );
-    // Taken up without awaiting anything since reading the document, so no other document reading the
-    // same description takes it up as well
+    // Dereferenced without awaiting anything since reading the document, so no other document reading
+    // the same description dereferences it as well
     const discovered: IDiscoveredResources[] = [];
     for (const url of new Set(quads.map(quad => quad.object.value))) {
-      const description = ActorDerivedResourceDiscover.takeUpDescription(
+      const description = ActorDerivedResourceDiscover.dereferenceDescription(
         url,
         this.name,
         action.context,

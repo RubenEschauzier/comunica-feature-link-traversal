@@ -8,19 +8,12 @@ import { KeysDerivedResourceIdentify } from '@comunica/context-entries-link-trav
 import type { IActorArgs, TestResult, IActorTest } from '@comunica/core';
 import { passTestVoid } from '@comunica/core';
 import { AlgebraFactory } from '@comunica/utils-algebra';
-import type { IDerivedResourceUnidentified } from './ActorExtractLinksSolidDerivedResources';
+import type { IDerivedResourceUnidentified } from '@comunica/actor-extract-links-solid-derived-resources';
 import { UnionPushdown } from './UnionPushdown';
 
 /**
  * A comunica Prefetch Derived Resources Optimize Query Operation Actor.
  * Prefetches the .meta files of the seed documents to quickly start the derived resource process
- *
- * A pod's derived resources are only found once a document of it has been fetched and read, after
- * which their description and its filters take two more requests before anything can be asked of
- * them. For the seeds that wait is avoidable: once the seeds are known and before traversal starts, the description of every
- * container a seed lies in is requested, filters included, so it is at hand, or at least underway,
- * by the time the seed names it. Descriptions that do not exist cost a request that fails, sent
- * alongside the seed rather than after it.
  *
  * The candidates are guessed from the seeds' paths (the `.meta` of every container above them), which
  * assumes Solid's url layout. Where documents link to their dataset instead (`void:inDataset`), set
@@ -30,7 +23,6 @@ export class ActorOptimizeQueryOperationPrefetchDerivedResources extends ActorOp
   public readonly mediatorDereferenceRdf: MediatorDereferenceRdf;
   public readonly mediatorDerivedResourceDiscover: MediatorDerivedResourceDiscover;
   public readonly prefetchDescriptions: boolean;
-  // TODO: move into an optimize-query-operation actor of its own
   protected readonly unionPushdown = new UnionPushdown(new AlgebraFactory());
 
   public constructor(args: IActorOptimizeQueryOperationPrefetchDerivedResourcesArgs) {

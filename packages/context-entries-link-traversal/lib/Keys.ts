@@ -106,5 +106,17 @@ export const KeysDerivedResourceSelect = {
   linearPatternToDerivedResource: new ActionContextKey<Map<Algebra.Pattern[], IDerivedResource>>(
     '@comunica/bus-derived-resource-select:linearPatternToDerivedResource',
   ),
-
 }
+
+/**
+ * Context entries of known-endpoint delegation.
+ */
+export const KeysKnownSourceDelegation = {
+  /**
+   * The urls of the known sources to delegate composite blocks to, when not all of them: only these are
+   * used (see delegateToKnownSources). Absent, every known source with one declared namespace is.
+   */
+  delegatedKnownSources: new ActionContextKey<string[]>(
+    '@comunica/actor-extract-links-solid-derived-resources:delegatedKnownSources',
+  ),
+};

@@ -9,8 +9,8 @@ and the only way its data is accessed.
 Links into the namespaces it covers are not traversed, seeds included,
 as declared in the context entry `@comunica/bus-rdf-resolve-hypermedia-links:sourceNamespaces`:
 a map from a source's url to the url prefixes of the documents whose data it serves.
-The source itself is still taken up:
-link traversal takes it up as a seed with its type forced, and its url lies outside those namespaces.
+The source itself is still used:
+link traversal dereferences it as a seed with its type forced, and its url lies outside those namespaces.
 Declared namespaces of sources that are not given with the query are ignored.
 
 For example:

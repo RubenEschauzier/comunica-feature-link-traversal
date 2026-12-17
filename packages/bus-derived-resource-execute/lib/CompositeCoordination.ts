@@ -1,12 +1,18 @@
 import type { ICompositeExecutionBlock } from '@comunica/bus-derived-resource-partition';
 
 /**
- * Opens once every composite request sent for an execution has had its response.
- * Large triple pattern queries that are covered by composite can slow down the server,
- * causing the composite source response to be delayed. Slowing down the time untill first result.
+ * Coordinates the composite requests of one execution with the other execute actors. The composite
+ * execute actor records what it sends and what the join does with it; the others read that.
+ *
+ * - Responses: work that can wait is held back until every composite request has had its response
+ *   (wait). Large triple pattern queries sent alongside a composite slow the server down, delaying the
+ *   composite's response and with it the time until the first result.
+ * - Accepted blocks: the composite blocks the join took on (acceptedBlocks), whose answers cover their
+ *   operations for every solution their resource claims, so that data need not be fetched again.
+ * - Roles: which blocks are bound targets (isBoundTarget), asked only for the values their seeds bind
+ *   and so never claiming anything. Known before any response arrives (waitForRoles).
  */
-
-export class CompositeResponseGate {
+export class CompositeCoordination {
   /**
    * Responses underway
    */

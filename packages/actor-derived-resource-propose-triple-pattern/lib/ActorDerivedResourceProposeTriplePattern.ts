@@ -58,10 +58,9 @@ export class ActorDerivedResourceProposeTriplePattern extends ActorDerivedResour
         return { candidateResources: []};
       }
       for (const resource of serving) {
-        // A resource serving a whole pod is not proposed for a pattern whose links stay inside that
-        // pod: it already carries the documents those links lead to, so the request buys nothing.
-        // The pattern still counts as covered above, this only declines to spend a request on it
-        if (podInternal && this.coversWholePod(resource)) {
+        // Composite resources covering an entire store dont emit triples used to navigate the
+        // covered store
+        if (podInternal && this.coversWholeStore(resource)) {
           continue;
         }
         candidateResources.push(this.createCandidateResource(pattern, resource));
@@ -128,11 +127,11 @@ export class ActorDerivedResourceProposeTriplePattern extends ActorDerivedResour
   }
 
   /**
-   * Whether the resource serves the whole pod it lives on.
+   * Whether the resource serves the whole store it lives on.
    * Currently a simple heuristic, should be replaced by a principled way
    * of indicating what it covers / if it covers everything
    */
-  protected coversWholePod(resource: IDerivedResource): boolean {
+  protected coversWholeStore(resource: IDerivedResource): boolean {
     const baseUrl = resource.baseUrl.replace(/\/+$/u, '');
     return resource.selectors.some((selector) => {
       // A selector outside the pod says nothing about what the pod holds

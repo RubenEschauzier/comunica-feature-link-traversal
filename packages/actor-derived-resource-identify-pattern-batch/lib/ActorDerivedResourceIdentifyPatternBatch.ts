@@ -41,7 +41,12 @@ export class ActorDerivedResourceIdentifyPatternBatch extends ActorDerivedResour
       action.derivedResourceUnidentified.template,
       action.derivedResourceUnidentified.baseUrl,
     ).href;
-    const querySource = new QuerySourcePatternBatch(url, this.maxBatchSize, this.mediatorDereferenceRdf, this.dataFactory);
+    const querySource = new QuerySourcePatternBatch(
+      url, 
+      this.maxBatchSize, 
+      this.mediatorDereferenceRdf, 
+      this.dataFactory
+    );
 
     return {
       derivedResourceIdentified: {

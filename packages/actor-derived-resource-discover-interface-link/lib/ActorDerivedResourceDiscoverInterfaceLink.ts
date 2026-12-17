@@ -10,11 +10,6 @@ import { passTestVoid } from '@comunica/core';
 import type * as RDF from '@rdfjs/types';
 
 /**
- * The predicate linking a dataset to the SPARQL endpoint that answers queries over it.
- */
-export const VOID_SPARQL_ENDPOINT = 'http://rdfs.org/ns/void#sparqlEndpoint';
-
-/**
  * A comunica Interface Link Derived Resource Discover Actor.
  *
  * Reads the query interfaces a dataset is linked to, as resources answering over that dataset.
@@ -80,8 +75,8 @@ export class ActorDerivedResourceDiscoverInterfaceLink extends ActorDerivedResou
 }
 
 /**
- * The documents a dataset covers: everything below it when it is a container. Of any other dataset it
- * is not known which documents it covers, so none are claimed.
+ * The documents a dataset covers. Here we assume for a container an endpoint aggregates
+ * over all documents 'below' it
  */
 function datasetSelectors(dataset: string): string[] {
   return dataset.endsWith('/') ? [ `${dataset}**` ] : [];

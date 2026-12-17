@@ -7,7 +7,7 @@
   "@type": "Runner",
   "actors": [
     {
-      "comment": "As solid-derived-resources-delegate-known.json, and a known source is asked a pattern only once its composites are answered, without what the accepted ones claim. Composite blocks are also delegated to the known sources: every query source given as a SPARQL endpoint with one declared namespace (sourceNamespaces) is taken up as a composite resource claiming that namespace.",
+      "comment": "As solid-derived-resources-delegate-known.json, and a known source is asked a pattern only once its composites are answered, without what the accepted ones claim. Composite blocks are also delegated to the known sources: every query source given as a SPARQL endpoint with one declared namespace (sourceNamespaces) is used as a composite resource claiming that namespace.",
       "@id": "urn:comunica:default:extract-links/actors#solid-derived-resources",
       "@type": "ActorExtractLinksSolidDerivedResources",
       "mediatorDerivedResourceDiscover": {

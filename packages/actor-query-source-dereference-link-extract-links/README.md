@@ -4,7 +4,7 @@ A [Query Source Dereference Link](https://github.com/comunica/comunica/tree/mast
 that follows links in the answers of the known query sources, as link traversal does in documents.
 
 A query source given with a type, such as a SPARQL endpoint, is a known member of the federation.
-Link traversal takes it up as a seed with that type forced, and queries it alongside the documents it reads.
+Link traversal dereferences it as a seed with that type forced, and queries it alongside the documents it reads.
 This actor wraps the source such a seed dereferences to.
 For every binding the source answers, the triples it matched in the triple patterns sent to it are rebuilt,
 and streamed into the [extract links bus](https://github.com/comunica/comunica-feature-link-traversal/tree/master/packages/bus-extract-links)

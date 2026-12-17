@@ -16,7 +16,7 @@ import { QuerySourceExtractLinks } from './QuerySourceExtractLinks';
  * A comunica query source dereference link actor that follows links in the answers of the known query sources.
  *
  * A query source given with a type, such as a SPARQL endpoint, is a known member of the federation. Link
- * traversal takes it up as a seed with that type forced, and queries it alongside the documents it reads.
+ * traversal dereferences it as a seed with that type forced, and queries it alongside the documents it reads.
  * Link traversal extracts links from those documents; this actor makes the links in the answers of a known
  * source extracted in the same way, through the extract links mediator, by wrapping the source the link
  * dereferences to.

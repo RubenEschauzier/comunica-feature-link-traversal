@@ -1,7 +1,7 @@
 import { ICompositeExecutionBlock, IResourceExecutionBlock, ITriplePatternExecutionBlock } from '@comunica/bus-derived-resource-partition';
 import { Actor, IAction, IActorArgs, IActorOutput, IActorTest, Mediate } from '@comunica/core';
 import { ILink } from '@comunica/types';
-import type { CompositeResponseGate } from './CompositeResponseGate';
+import type { CompositeCoordination } from './CompositeCoordination';
 
 /**
  * A comunica actor for derived-resource-execute events. This runs the work that the partition actor
@@ -65,10 +65,10 @@ export interface IActionDerivedResourceExecute extends IAction {
    */
   executionBlocks: IResourceExecutionBlock[];
   /**
-   * Opens once the composite requests of this execution have been answered, for work that can
-   * wait until the answers that matter most are in.
+   * Coordinates the composite requests of this execution with the other execute actors: when they
+   * have been answered, which blocks the join took on, and which are bound targets.
    */
-  compositeResponses?: CompositeResponseGate;
+  compositeResponses?: CompositeCoordination;
 }
 
 export interface IActorDerivedResourceExecuteOutput extends IActorOutput {

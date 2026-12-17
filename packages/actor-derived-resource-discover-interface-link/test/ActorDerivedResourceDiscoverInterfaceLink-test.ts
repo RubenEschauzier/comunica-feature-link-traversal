@@ -2,15 +2,13 @@ import { ActionContext, Bus } from '@comunica/core';
 import type * as RDF from '@rdfjs/types';
 import { DataFactory } from 'rdf-data-factory';
 import { Readable } from 'readable-stream';
-import {
-  ActorDerivedResourceDiscoverInterfaceLink,
-  VOID_SPARQL_ENDPOINT,
-} from '../lib/ActorDerivedResourceDiscoverInterfaceLink';
+import { ActorDerivedResourceDiscoverInterfaceLink } from '../lib/ActorDerivedResourceDiscoverInterfaceLink';
 import '@comunica/utils-jest';
 
 const DF = new DataFactory();
 const POD = 'http://fedshop-proxy:3000/producer2/';
 const ENDPOINT = 'http://fedshop-proxy:34343/producer2/sparql';
+const VOID_SPARQL_ENDPOINT = 'http://rdfs.org/ns/void#sparqlEndpoint';
 
 function quad(subject: string, predicate: string, object: string): RDF.Quad {
   return DF.quad(DF.namedNode(subject), DF.namedNode(predicate), DF.namedNode(object));

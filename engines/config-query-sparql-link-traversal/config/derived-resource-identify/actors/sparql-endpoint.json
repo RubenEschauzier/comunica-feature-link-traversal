@@ -27,7 +27,7 @@
       "interfaceTypes": [ "http://rdfs.org/ns/void#sparqlEndpoint" ]
     },
     {
-      "comment": "The SPARQL source of the endpoints taken up as derived resources: as the default one, but on a bus of its own, so it is not used for the query sources, and without COUNT queries for cardinalities, which the adaptive joins do without.",
+      "comment": "The SPARQL source of the endpoints used as derived resources: as the default one, but on a bus of its own, so it is not used for the query sources, and without COUNT queries for cardinalities, which the adaptive joins do without.",
       "@id": "urn:comunica:default:derived-resource-identify/sparql-endpoint#query-source",
       "@type": "ActorQuerySourceIdentifyHypermediaSparql",
       "bus": { "@id": "urn:comunica:default:derived-resource-identify/sparql-endpoint#query-source-bus" },

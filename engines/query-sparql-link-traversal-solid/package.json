@@ -222,6 +222,7 @@
     "@comunica/actor-optimize-query-operation-rewrite-add": "^5.0.3",
     "@comunica/actor-optimize-query-operation-rewrite-copy": "^5.0.3",
     "@comunica/actor-optimize-query-operation-rewrite-move": "^5.0.3",
+    "@comunica/actor-optimize-query-operation-prefetch-derived-resources": "^0.8.0",
     "@comunica/actor-optimize-query-operation-set-seed-sources-quadpattern-iris": "^0.8.0",
     "@comunica/actor-optimize-query-operation-sort-limit-pushdown": "^5.4.0",
     "@comunica/actor-query-operation-ask": "^5.0.3",

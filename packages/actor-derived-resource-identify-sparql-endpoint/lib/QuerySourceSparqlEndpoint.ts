@@ -54,21 +54,25 @@ export class QuerySourceSparqlEndpoint implements IBatchQuerySource {
     context: IActionContext,
     options?: IQueryBindingsOptions,
   ): BindingsStream {
-    return this.source.queryBindings(operation, this.forPartOfQuery(context), options);
+    return this.source.queryBindings(
+      operation, 
+      this.removeQueryStringFromContext(context),
+      options
+    );
   }
 
   public queryQuads(operation: Algebra.Operation, context: IActionContext): AsyncIterator<RDF.Quad> {
     const patterns = this.defaultGraphPatterns(operation);
     if (!patterns) {
-      return this.source.queryQuads(operation, this.forPartOfQuery(context));
+      return this.source.queryQuads(operation, this.removeQueryStringFromContext(context));
     }
-    // The CONSTRUCT of patterns is written here rather than by the query serializer: the same few
-    // patterns go to every endpoint found, and serializing each of those requests anew took a good part
-    // of the engine's time on FedShop (q12: 13% of the busy time, against 4% for traversal alone)
+    // Write construct directly to avoid parser overhead
     const query = QuerySourceSparqlEndpoint.constructQuery(patterns);
     return this.source.queryQuads(
       this.algebraFactory.createConstruct(this.algebraFactory.createBgp(patterns), patterns),
-      query === undefined ? this.forPartOfQuery(context) : context.set(KeysInitQuery.queryString, query),
+      query === undefined 
+      ? this.removeQueryStringFromContext(context) 
+      : context.set(KeysInitQuery.queryString, query),
     );
   }
 
@@ -95,11 +99,11 @@ export class QuerySourceSparqlEndpoint implements IBatchQuerySource {
   }
 
   public queryBoolean(operation: Algebra.Ask, context: IActionContext): Promise<boolean> {
-    return this.source.queryBoolean(operation, this.forPartOfQuery(context));
+    return this.source.queryBoolean(operation, this.removeQueryStringFromContext(context));
   }
 
   public queryVoid(operation: Algebra.Operation, context: IActionContext): Promise<void> {
-    return this.source.queryVoid(operation, this.forPartOfQuery(context));
+    return this.source.queryVoid(operation, this.removeQueryStringFromContext(context));
   }
 
   public toString(): string {
@@ -110,7 +114,7 @@ export class QuerySourceSparqlEndpoint implements IBatchQuerySource {
    * The context without the query string, so that the operation asked for is sent rather than the
    * whole query.
    */
-  protected forPartOfQuery(context: IActionContext): IActionContext {
+  protected removeQueryStringFromContext(context: IActionContext): IActionContext {
     return context.delete(KeysInitQuery.queryString);
   }
 
@@ -138,9 +142,7 @@ export class QuerySourceSparqlEndpoint implements IBatchQuerySource {
    * the quads of each of the patterns in one request, or undefined as for `constructQuery`.
    *
    * Each pattern gets variables of its own (`?b0v0`, `?b1v0`, ...), which act as the marker of its
-   * branch: a row of a branch only binds the variables of that branch, so it only fills in the
-   * pattern's own triple of the template, as a triple with an unbound variable is left out. With
-   * shared names, a row of `?s ex:p ?o` would also fill in `?s ex:q ?o`.
+   * branch
    *
    * A pattern with a claim gets a FILTER in its branch that leaves out the quads the claim covers.
    */
@@ -232,12 +234,6 @@ export class QuerySourceSparqlEndpoint implements IBatchQuerySource {
   /**
    * The patterns of a pattern or bgp, which are asked for as the CONSTRUCT returning their quads, or
    * undefined for any other operation, which is passed on as it is.
-   *
-   * A pattern over any graph is asked over the default graph. The quads of a pod are read into the
-   * aggregated store as they come, without regard to the graphs of the endpoint, and the default
-   * graph is the one an endpoint serves the dataset it was linked from in. An endpoint shared by
-   * several datasets, as a single triple store serving each of them on their own endpoint is, holds
-   * the others in its named graphs, which a pattern over any graph would read as well.
    */
   protected defaultGraphPatterns(operation: Algebra.Operation): Algebra.Pattern[] | undefined {
     let patterns: Algebra.Pattern[];

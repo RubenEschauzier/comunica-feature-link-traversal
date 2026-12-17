@@ -71,7 +71,7 @@ export class QuerySourcePatternBatch implements IBatchQuerySource {
   }
 
   /**
-   * The url asking for all the given patterns.
+   * The url asking for all the given patterns from a derived resource.
    */
   public getBatchUrl(patterns: Algebra.Pattern[]): string {
     const parameters = new URLSearchParams();

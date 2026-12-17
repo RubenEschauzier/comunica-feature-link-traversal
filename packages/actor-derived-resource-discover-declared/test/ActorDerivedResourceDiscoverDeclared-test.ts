@@ -34,7 +34,11 @@ describe('ActorDerivedResourceDiscoverDeclared', () => {
     mediatorDereference = {
       mediate: jest.fn(async() => ({ data: Readable.from([ Buffer.from('  ?s ?p ?o \n') ]) })),
     };
-    actor = new ActorDerivedResourceDiscoverDeclared({ name: 'actor', bus: new Bus({ name: 'bus' }), mediatorDereference });
+    actor = new ActorDerivedResourceDiscoverDeclared({
+      name: 'actor',
+      bus: new Bus({ name: 'bus' }),
+      mediatorDereference,
+    });
   });
 
   it('tests on descriptions only, as a container includes its description', async() => {
@@ -55,6 +59,41 @@ describe('ActorDerivedResourceDiscoverDeclared', () => {
     expect(mediatorDereference.mediate).not.toHaveBeenCalled();
   });
 
+  it('reads declarations with configured predicates instead of the defaults', async() => {
+    const EX = 'https://example.org/dr#';
+    actor = new ActorDerivedResourceDiscoverDeclared({
+      name: 'actor',
+      bus: new Bus({ name: 'bus' }),
+      mediatorDereference,
+      derivedResourcePredicates: [ `${EX}derivedResource`, `${EX}interface` ],
+      templatePredicate: `${EX}template`,
+      selectorPredicate: `${EX}selector`,
+      // Predicates need not share a namespace
+      filterPredicate: 'http://www.w3.org/ns/shacl#shapesGraph',
+    });
+    const other = DF.blankNode('o');
+    const custom = [
+      DF.quad(DF.namedNode(POD), DF.namedNode(`${EX}derivedResource`), resource),
+      DF.quad(DF.namedNode(POD), DF.namedNode(`${EX}interface`), other),
+      ...[ resource, other ].flatMap((subject, i) => [
+        DF.quad(subject, DF.namedNode(`${EX}template`), DF.literal(`derived/${i}`)),
+        DF.quad(subject, DF.namedNode(`${EX}selector`), DF.literal(`${POD}**`)),
+        DF.quad(subject, DF.namedNode('http://www.w3.org/ns/shacl#shapesGraph'), DF.literal('qpf')),
+      ]),
+    ];
+    const { discovered } = await actor.run(description(custom));
+    await expect(discovered[0].resources).resolves.toEqual([
+      { baseUrl: POD, template: 'derived/0', selectors: [ `${POD}**` ], filter: 'qpf' },
+      { baseUrl: POD, template: 'derived/1', selectors: [ `${POD}**` ], filter: 'qpf' },
+    ]);
+
+    // The default predicates are no longer read
+    await expect(actor.run(description([
+      ...declaration,
+      DF.quad(resource, DF.namedNode(`${DERIVED_RESOURCES}filter`), DF.literal('qpf')),
+    ]))).resolves.toEqual({ discovered: []});
+  });
+
   it('discovers a declaration whose filter is a resource, which it fetches', async() => {
     const { discovered } = await actor.run(description([
       ...declaration,
@@ -72,6 +111,42 @@ describe('ActorDerivedResourceDiscoverDeclared', () => {
 
   it('discovers nothing for a declaration without a filter', async() => {
     await expect(actor.run(description(declaration))).resolves.toEqual({ discovered: []});
+  });
+
+  it('ignores predicates that only share a configured predicate as a prefix', async() => {
+    const { discovered } = await actor.run(description([
+      ...declaration,
+      DF.quad(resource, DF.namedNode(`${DERIVED_RESOURCES}filterUri`), DF.literal('qpf')),
+    ]));
+    expect(discovered).toEqual([]);
+  });
+
+  it('warns about a declaration it skips for missing terms', async() => {
+    const logWarn = jest.spyOn(<any> actor, 'logWarn').mockImplementation(() => {});
+    await actor.run(description(declaration.slice(0, 2)));
+    expect(logWarn).toHaveBeenCalledWith(
+      context,
+      `Skipping derived resource ${resource.value}, which has no filter, selector, in the description of ${POD}`,
+    );
+  });
+
+  it('warns about a declaration with several templates or filters, and uses the first', () => {
+    const logWarn = jest.spyOn(<any> actor, 'logWarn').mockImplementation(() => {});
+    const resources = actor.readDeclarations([
+      ...declaration,
+      DF.quad(resource, DF.namedNode(`${DERIVED_RESOURCES}template`), DF.literal('derived/other')),
+      DF.quad(resource, DF.namedNode(`${DERIVED_RESOURCES}filter`), DF.literal('a')),
+      DF.quad(resource, DF.namedNode(`${DERIVED_RESOURCES}filter`), DF.literal('b')),
+    ], POD, context);
+    expect(resources).toEqual([{ baseUrl: POD, template: 'derived/qpf', selectors: [ `${POD}**` ], filter: 'a' }]);
+    expect(logWarn).toHaveBeenCalledWith(
+      context,
+      `Derived resource ${resource.value} has 2 templates, using derived/qpf, in the description of ${POD}`,
+    );
+    expect(logWarn).toHaveBeenCalledWith(
+      context,
+      `Derived resource ${resource.value} has 2 filters, using a, in the description of ${POD}`,
+    );
   });
 
   it('reads a declaration once when it is declared more than once', () => {

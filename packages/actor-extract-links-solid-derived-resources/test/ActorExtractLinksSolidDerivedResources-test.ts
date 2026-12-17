@@ -1,27 +1,31 @@
-import { Bus } from '@comunica/core';
+import { KeysInitQuery, KeysQuerySourceIdentify } from '@comunica/context-entries';
+import { ActionContext } from '@comunica/core';
 import { ActorExtractLinksSolidDerivedResources } from '../lib/ActorExtractLinksSolidDerivedResources';
 import '@comunica/utils-jest';
 
 describe('ActorExtractLinksSolidDerivedResources', () => {
-  let bus: any;
+  // Built without its constructor, as testing needs none of the mediators or the query engine
+  const actor: ActorExtractLinksSolidDerivedResources = Object.assign(
+    Object.create(ActorExtractLinksSolidDerivedResources.prototype),
+    { name: 'actor' },
+  );
+  const action = (entries: Record<string, any>): any =>
+    ({ url: 'http://example.org/', metadata: {}, requestTime: 0, context: new ActionContext(entries) });
 
-  beforeEach(() => {
-    bus = new Bus({ name: 'bus' });
+  it('tests in the context of a traversal query', async() => {
+    await expect(actor.test(action({
+      [KeysInitQuery.query.name]: {},
+      [KeysQuerySourceIdentify.traverse.name]: true,
+    }))).resolves.toPassTestVoid();
   });
 
-  describe('An ActorExtractLinksSolidDerivedResources instance', () => {
-    let actor: ActorExtractLinksSolidDerivedResources;
+  it('does not test outside the context of a query', async() => {
+    await expect(actor.test(action({ [KeysQuerySourceIdentify.traverse.name]: true }))).resolves
+      .toFailTest('Actor actor can only work in the context of a query.');
+  });
 
-    beforeEach(() => {
-      actor = new ActorExtractLinksSolidDerivedResources({ name: 'actor', bus });
-    });
-
-    it('should test', () => {
-      return expect(actor.test({ todo: true })).resolves.toPassTestVoid(); // TODO
-    });
-
-    it('should run', () => {
-      return expect(actor.run({ todo: true })).resolves.toMatchObject({ todo: true }); // TODO
-    });
+  it('does not test in a query that does not traverse', async() => {
+    await expect(actor.test(action({ [KeysInitQuery.query.name]: {}}))).resolves
+      .toFailTest('Actor actor can only work in the context of a traversal query.');
   });
 });

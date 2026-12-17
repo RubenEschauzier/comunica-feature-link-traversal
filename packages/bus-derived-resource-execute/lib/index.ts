@@ -1,3 +1,3 @@
 export * from './ActorDerivedResourceExecute';
-export * from './CompositeResponseGate';
+export * from './CompositeCoordination';
 export * from './ClaimFilter';

@@ -38,7 +38,7 @@ describe('ActorExtractLinksSolidDerivedResources claiming resources', () => {
     expect(globs).toEqual(new Set());
   });
 
-  it('does not take up an endpoint that is already a source of the query', () => {
+  it('does not use an endpoint that is already a source of the query', () => {
     expect(actor.claimResources(context, [ endpoint(KNOWN), endpoint(DISCOVERED) ]))
       .toEqual([ endpoint(DISCOVERED) ]);
     expect(exact).toEqual(new Set([ KNOWN, DISCOVERED ]));
@@ -51,7 +51,7 @@ describe('ActorExtractLinksSolidDerivedResources claiming resources', () => {
     expect(exact).toEqual(new Set([ KNOWN, `${POD}index` ]));
   });
 
-  it('does not take up an endpoint that is a source of the query once the sources are identified', () => {
+  it('does not use an endpoint that is a source of the query once the sources are identified', () => {
     const identified = context
       .delete(KeysInitQuery.querySourcesUnidentified)
       .set(KeysQueryOperation.querySources, [{ source: <any> { referenceValue: KNOWN }}]);

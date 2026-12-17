@@ -17,8 +17,8 @@ import { LinkQueueWrapperKnownSources } from './LinkQueueWrapperKnownSources';
  *
  * A query source given with a type, such as a SPARQL endpoint, is a known member of the federation, and
  * the only way its data is accessed. Links into the namespaces it covers, as declared in the context entry
- * `sourceNamespaces`, are not traversed, seeds included. The source itself is still taken up: link traversal
- * takes it up as a seed with its type forced, and its url lies outside the namespaces of its documents.
+ * `sourceNamespaces`, are not traversed, seeds included. The source itself is still used: link traversal
+ * dereferences it as a seed with its type forced, and its url lies outside the namespaces of its documents.
  */
 export class ActorRdfResolveHypermediaLinksQueueWrapperKnownSources extends ActorRdfResolveHypermediaLinksQueue {
   private readonly mediatorRdfResolveHypermediaLinksQueue: MediatorRdfResolveHypermediaLinksQueue;
@@ -33,7 +33,7 @@ export class ActorRdfResolveHypermediaLinksQueueWrapperKnownSources extends Acto
   }
 
   /**
-   * The urls of the query sources given with a type, which are the known sources. Whether they are taken up
+   * The urls of the query sources given with a type, which are the known sources. Whether they are used
    * as seeds of traversal or not, their data is accessed through their interface.
    */
   public static knownSourceUrls(context: IActionContext): string[] {

@@ -96,20 +96,15 @@ TS
   }
 
   /**
-   * Takes up a description for the query, unless it already was: the resources it links to, over the
-   * container it describes.
-   *
-   * Many documents can lead to the same description, so it is taken up by the first of them only, after
-   * which it is kept off the crawl. It is fetched once as well, and not at all when it was already
-   * fetched ahead of the seeds. It is claimed without awaiting anything, so a caller that has not
-   * awaited anything since reading its document can be sure no other document takes it up as well.
+   * Derefrences the description of a derived resource if it has not already been used.
+   * 
    * @param url The url of the description.
    * @param context The action context.
    * @param mediatorDereferenceRdf The mediator fetching the description.
    * @param mediatorDerivedResourceDiscover The mediator discovering on the description.
-   * @return The resources of the description, or undefined when it was already taken up.
+   * @return The resources of the description, or undefined when it was already used.
    */
-  public static takeUpDescription(
+  public static dereferenceDescription(
     url: string,
     producedBy: string,
     context: IActionContext,
